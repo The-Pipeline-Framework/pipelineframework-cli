@@ -16,19 +16,19 @@ import picocli.CommandLine.Spec;
 /**
  * Offline {@code tpf generate} command (ADR-0092): compiles a canonical v3 {@code pipeline.yaml}
  * into class-free {@code META-INF/pipeline/pipeline-contract.json}, {@code polyglot-manifest.json},
- * and thin TypeScript or Python function/connector stubs with zero JDK or Maven required in the
- * native distribution.
+ * and thin TypeScript, Python, or PHP function/connector stubs with zero JDK or Maven required in
+ * the native distribution.
  */
 @Command(
     mixinStandardHelpOptions = true,
     name = "generate",
-    description = "Compile a v3 pipeline.yaml into class-free contracts and thin TypeScript or Python stubs.")
+    description = "Compile a v3 pipeline.yaml into class-free contracts and thin TypeScript, Python, or PHP stubs.")
 final class GenerateCommand implements Callable<Integer> {
 
     @Option(names = {"-p", "--pipeline"}, required = true, description = "Path to canonical v3 pipeline.yaml.")
     private Path pipeline;
 
-    @Option(names = {"-l", "--lang"}, defaultValue = "ts", description = "Target language: ts (typescript) or py (python).")
+    @Option(names = {"-l", "--lang"}, defaultValue = "ts", description = "Target language: ts (typescript), py (python), or php.")
     private String lang;
 
     @Option(names = {"-o", "--out"}, required = true, description = "Output directory for generated contracts and stubs.")
@@ -81,13 +81,14 @@ final class GenerateCommand implements Callable<Integer> {
 
     private static PolyglotCompiler.Target parseTarget(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("--lang must be ts, typescript, py, or python");
+            throw new IllegalArgumentException("--lang must be ts, typescript, py, python, or php");
         }
         return switch (raw.trim().toLowerCase(Locale.ROOT)) {
             case "ts", "typescript" -> PolyglotCompiler.Target.TYPESCRIPT;
             case "py", "python" -> PolyglotCompiler.Target.PYTHON;
+            case "php" -> PolyglotCompiler.Target.PHP;
             default -> throw new IllegalArgumentException(
-                "Unsupported --lang '" + raw + "' (expected ts, typescript, py, or python)");
+                "Unsupported --lang '" + raw + "' (expected ts, typescript, py, python, or php)");
         };
     }
 }

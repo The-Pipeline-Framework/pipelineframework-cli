@@ -109,6 +109,7 @@ class PolyglotCliEndToEndTest {
         Files.writeString(yaml, AWAIT_PIPELINE_YAML);
         Path tsOut = temp.resolve("out-ts");
         Path pyOut = temp.resolve("out-py");
+        Path phpOut = temp.resolve("out-php");
 
         StringWriter tsStdout = new StringWriter();
         StringWriter tsStderr = new StringWriter();
@@ -137,6 +138,20 @@ class PolyglotCliEndToEndTest {
         assertEquals(tsJson.path("contractVersion").asText(), pyJson.path("contractVersion").asText());
         assertTrue(Files.isRegularFile(pyOut.resolve("types.py")));
         assertTrue(Files.isRegularFile(pyOut.resolve("host.py")));
+
+        StringWriter phpStdout = new StringWriter();
+        StringWriter phpStderr = new StringWriter();
+        int phpCode = new CommandLine(new TpfCli())
+            .setOut(new PrintWriter(phpStdout, true))
+            .setErr(new PrintWriter(phpStderr, true))
+            .execute("generate", "--pipeline", yaml.toString(), "--lang", "php", "--out", phpOut.toString(), "--output", "json");
+        assertEquals(0, phpCode, phpStderr.toString());
+        JsonNode phpJson = JSON.readTree(phpStdout.toString());
+        assertEquals("php", phpJson.path("target").asText());
+        assertEquals(tsJson.path("contractVersion").asText(), phpJson.path("contractVersion").asText());
+        assertEquals(tsJson.path("catalogFingerprint").asText(), phpJson.path("catalogFingerprint").asText());
+        assertTrue(Files.isRegularFile(phpOut.resolve("types.php")));
+        assertTrue(Files.isRegularFile(phpOut.resolve("host.php")));
     }
 
     @Test
@@ -668,14 +683,18 @@ class PolyglotCliEndToEndTest {
 
         Path tsOut = temp.resolve("gen-ts-duplex");
         Path pyOut = temp.resolve("gen-py-duplex");
+        Path phpOut = temp.resolve("gen-php-duplex");
         Path dataDir = temp.resolve("dev-duplex-state");
 
         assertEquals(0, new CommandLine(new TpfCli())
             .execute("generate", "--pipeline", yaml.toString(), "--lang", "ts", "--out", tsOut.toString()));
         assertEquals(0, new CommandLine(new TpfCli())
             .execute("generate", "--pipeline", yaml.toString(), "--lang", "py", "--out", pyOut.toString()));
+        assertEquals(0, new CommandLine(new TpfCli())
+            .execute("generate", "--pipeline", yaml.toString(), "--lang", "php", "--out", phpOut.toString()));
         assertTrue(Files.readString(tsOut.resolve("host.ts")).contains("/duplex"));
         assertTrue(Files.readString(pyOut.resolve("host.py")).contains("/duplex"));
+        assertTrue(Files.readString(phpOut.resolve("host.php")).contains("/duplex"));
 
         Path runner = tsOut.resolve("app.ts");
         Files.writeString(runner, """
