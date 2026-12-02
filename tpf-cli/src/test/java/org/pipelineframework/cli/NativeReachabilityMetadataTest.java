@@ -69,10 +69,21 @@ class NativeReachabilityMetadataTest {
             "org.pipelineframework.connector.gmail.DevGmailQueryConnector$Config",
             "org.pipelineframework.orchestrator.TypedDurablePayload",
             "org.pipelineframework.orchestrator.SerializedTransitionPayload",
-            "org.pipelineframework.orchestrator.ExecutionInputSnapshot"
+            "org.pipelineframework.orchestrator.ExecutionInputSnapshot",
+            "org.pipelineframework.telemetry.PipelineReplayDocument",
+            "org.pipelineframework.telemetry.PipelineReplayTopology",
+            "org.pipelineframework.telemetry.PipelineReplayTopology$Step",
+            "org.pipelineframework.telemetry.PipelineReplayTopology$Transition",
+            "org.pipelineframework.telemetry.PipelineReplayRunParameters",
+            "org.pipelineframework.telemetry.PipelineReplayParameterSection",
+            "org.pipelineframework.telemetry.PipelineReplayParameterEntry",
+            "org.pipelineframework.telemetry.PipelineExecutionEvent"
         )) {
             assertNotNull(registration(metadata, type));
         }
+        assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DevCommand").path("fields").spliterator(), false)
+            .anyMatch(field -> "replayDir".equals(field.path("name").asText())),
+            "Native metadata must register DevCommand.replayDir");
         var cloudConfig = org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration.class;
         var constructors = StreamSupport.stream(registration(metadata, cloudConfig.getName()).path("methods").spliterator(), false)
             .filter(method -> "<init>".equals(method.path("name").asString()))

@@ -461,6 +461,135 @@ class PolyglotCliEndToEndTest {
     }
 
     @Test
+    void devRuntimeEmitsNativeReplayDatasetWhenReplayDirConfigured(@TempDir Path temp) throws Exception {
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/api/customers/", ex -> {
+            byte[] resp = "{\"customerId\":\"cust-7\",\"segment\":\"gold\"}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, resp.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        upstream.createContext("/api/charges", ex -> {
+            byte[] resp = "{\"chargeId\":\"ch-77\",\"status\":\"CAPTURED\"}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(201, resp.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        upstream.start();
+        try {
+            String upstreamBase = "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api";
+            Path yaml = temp.resolve("replay-pipeline.yaml");
+            Files.writeString(yaml, """
+                version: 3
+                appName: ReplayProofFlow
+                basePackage: com.example.replay
+                transport: LOCAL
+                platform: COMPUTE
+                connectors:
+                  billing-http:
+                    provider: http.client
+                    version: 1
+                    config:
+                      baseUri: %s
+                      connection: billing-api
+                      operations:
+                        customer.lookup:
+                          method: GET
+                          path: /customers/{customerId}
+                          successStatus: "200"
+                        payment.charge:
+                          method: POST
+                          path: /charges
+                          idempotencyHeader: Idempotency-Key
+                          successStatus: "201"
+                types:
+                  CustomerLookup:
+                    fields:
+                      - name: customerId
+                        type: string
+                  CustomerProfile:
+                    fields:
+                      - name: customerId
+                        type: string
+                      - name: segment
+                        type: string
+                  ChargeReceipt:
+                    fields:
+                      - name: chargeId
+                        type: string
+                      - name: status
+                        type: string
+                steps:
+                  - name: Lookup Customer
+                    kind: query
+                    using: billing-http
+                    operation: customer.lookup
+                    operationVersion: 1
+                    cardinality: ONE_TO_ONE
+                    input: CustomerLookup
+                    output: CustomerProfile
+                  - name: Charge Customer
+                    kind: command
+                    using: billing-http
+                    operation: payment.charge
+                    operationVersion: 1
+                    cardinality: ONE_TO_ONE
+                    input: CustomerProfile
+                    output: ChargeReceipt
+                """.formatted(upstreamBase));
+
+            Path dataDir = temp.resolve("replay-dev-state");
+            Path replayDir = temp.resolve("replay-out");
+            URI unusedFunctionHost = URI.create("http://127.0.0.1:1");
+            HttpClient client = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+
+            try (TpfLocalDevRuntime dev = new TpfLocalDevRuntime(
+                yaml, unusedFunctionHost, Optional.of(unusedFunctionHost),
+                SHARED_SECRET, dataDir, 1, Map.of(), true, Optional.of(replayDir))) {
+                HttpServer server = dev.startHttp(0, System.nanoTime(), new PrintWriter(new StringWriter(), true));
+                URI devUri = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+
+                JsonNode run = postJson(client, devUri.resolve("/runs"), """
+                    {"tenantId":"t1","executionKey":"replay-1","payload":{"customerId":"cust-7"}}""");
+                assertEquals("SUCCEEDED", run.path("status").asText(), run.toString());
+            }
+
+            List<Path> replayFiles;
+            try (var stream = Files.list(replayDir)) {
+                replayFiles = stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList();
+            }
+            assertEquals(1, replayFiles.size(), "Expected exactly one native replay dataset for one root execution");
+
+            JsonNode doc = JSON.readTree(Files.readString(replayFiles.getFirst()));
+            assertEquals("ReplayProofFlow", doc.path("pipeline").asText());
+            assertEquals("completed", doc.path("status").asText());
+            assertEquals(2, doc.path("topology").path("steps").size());
+            assertEquals(1, doc.path("topology").path("transitions").size());
+
+            List<String> startedSteps = new java.util.ArrayList<>();
+            List<String> emittedTransitions = new java.util.ArrayList<>();
+            for (JsonNode event : doc.path("events")) {
+                if ("start".equals(event.path("event").asText())) {
+                    startedSteps.add(event.path("step").asText());
+                } else if ("emit".equals(event.path("event").asText())) {
+                    emittedTransitions.add(event.path("from").asText() + "->" + event.path("to").asText("null"));
+                }
+            }
+            assertEquals(List.of("Lookup Customer", "Charge Customer"), startedSteps);
+            assertEquals(List.of("Lookup Customer->Charge Customer", "Charge Customer->null"), emittedTransitions);
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
     void tier2LoopbackConnectorRejectsUnauthenticatedListenerWithoutTransmittingSecrets(@TempDir Path temp) throws Exception {
         String scopedSecret = "sk_live_top_secret_999";
         Path yaml = temp.resolve("tier2-polyglot.yaml");

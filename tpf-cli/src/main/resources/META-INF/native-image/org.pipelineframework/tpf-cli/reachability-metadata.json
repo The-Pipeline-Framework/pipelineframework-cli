@@ -876,6 +876,9 @@
           "name": "allowLoopbackHttp"
         },
         {
+          "name": "replayDir"
+        },
+        {
           "name": "spec"
         }
       ],
@@ -2431,6 +2434,54 @@
           "name": "versionRequested"
         }
       ]
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineExecutionEvent",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayDocument",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayParameterEntry",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayParameterSection",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayRunParameters",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology$Step",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology$Transition",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
     },
     {
       "type": "sun.text.resources.BreakIteratorInfo"

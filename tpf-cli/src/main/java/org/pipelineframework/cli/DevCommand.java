@@ -56,6 +56,10 @@ final class DevCommand implements Callable<Integer> {
         description = "Allow plaintext HTTP on loopback addresses for local development (default: true).")
     private boolean allowLoopbackHttp;
 
+    @Option(names = "--replay-dir",
+        description = "Optional directory (or .json file path) to emit native TPF replay datasets for each execution.")
+    private Path replayDir;
+
     @Spec
     private CommandSpec spec;
 
@@ -77,7 +81,8 @@ final class DevCommand implements Callable<Integer> {
                 dataDir,
                 maxRetries,
                 Map.copyOf(connectorSecrets),
-                allowLoopbackHttp)) {
+                allowLoopbackHttp,
+                Optional.ofNullable(replayDir))) {
                 runtime.startHttp(port, startNanos, out);
                 Thread shutdownHook = new Thread(() -> {
                     runtime.close();
