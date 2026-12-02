@@ -78,9 +78,12 @@ class NativeReachabilityMetadataTest {
             .map(component -> component.getType().getName()).toList();
         assertTrue(constructors.contains(signature),
             () -> "Native metadata must register canonical constructor of CloudTargetConfiguration: " + signature);
-        assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
-            .anyMatch(field -> "artifacts".equals(field.path("name").asText())),
-            "Native metadata must register DeployCommand.artifacts");
+        for (String fieldName : List.of(
+            "artifacts", "worker", "releaseVersion", "artifactId", "entryId", "entryClass", "contract", "writeRelease")) {
+            assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
+                .anyMatch(field -> fieldName.equals(field.path("name").asText())),
+                "Native metadata must register DeployCommand." + fieldName);
+        }
     }
 
     private static JsonNode metadata() throws Exception {

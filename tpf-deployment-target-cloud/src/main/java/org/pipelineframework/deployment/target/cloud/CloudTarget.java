@@ -3,6 +3,7 @@ package org.pipelineframework.deployment.target.cloud;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -32,6 +33,9 @@ final class CloudTarget implements DeploymentTarget {
     static final String RELEASE_MEDIA_TYPE = "application/vnd.tpf.pipeline-release+json";
     static final String DEPLOYMENT_PATH = "/api/v1/organizations/%s/applications/%s/environments/%s/deployments";
     static final String RESUME_PATH = DEPLOYMENT_PATH + "/%s/resume";
+    static final String EXECUTION_API_PATH =
+        "/api/v1/organizations/%s/applications/%s/environments/%s/executions?deploymentId=%s";
+    static final String CONSOLE_EXECUTION_PATH = "/applications/%s/deployments/%s/executions";
     static final String STATUS_REGISTERED = "REGISTERED";
     static final String STATUS_ACTIVATED = "ACTIVATED";
     static final String STATUS_WAITING_FOR_WORKER = "WAITING_FOR_WORKER";
@@ -58,10 +62,17 @@ final class CloudTarget implements DeploymentTarget {
     private String deploymentId = "";
     private String remoteStatus = "";
     private String activationId = "";
+    private String applicationId = "";
+    private String executionApiPath = "";
+    private String consoleExecutionPath = "";
     private boolean awaitingRegionalActivation;
 
     CloudTarget(CloudTargetConfiguration configuration, DeploymentServices services) {
-        this(configuration, services, HttpClient.newHttpClient(), Clock.systemUTC(),
+        this(
+            configuration,
+            services,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+            Clock.systemUTC(),
             delay -> Thread.sleep(Math.max(1L, delay.toMillis())));
     }
 
@@ -121,6 +132,10 @@ final class CloudTarget implements DeploymentTarget {
         this.deploymentId = receivedDeploymentId;
         this.remoteStatus = status;
         this.activationId = optionalText(body, "activationId");
+        this.applicationId = "";
+        this.executionApiPath = "";
+        this.consoleExecutionPath = "";
+        captureExecutionMetadata(body);
         this.awaitingRegionalActivation = needsRegionalPolling;
         return new ReleaseRegistration(receivedDeploymentId, StageState.COMPLETED);
     }
@@ -175,6 +190,8 @@ final class CloudTarget implements DeploymentTarget {
 
     @Override
     public DeploymentResult activate(DeploymentPlan plan, RuntimeVerification verification) {
+        String resolvedExecutionApiUrl = resolveExecutionApiUrl();
+        String resolvedConsoleExecutionUrl = resolveConsoleExecutionUrl();
         if (configuration.isHosted() && STATUS_ACTIVATED.equals(remoteStatus)) {
             String message = activationId.isBlank()
                 ? "Release deployed and activated on TPF Cloud"
@@ -182,18 +199,20 @@ final class CloudTarget implements DeploymentTarget {
             return new DeploymentResult(
                 deploymentId, DeploymentStatus.ACTIVATED,
                 StageState.COMPLETED, StageState.COMPLETED, StageState.COMPLETED, StageState.COMPLETED,
-                message);
+                message, applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
         }
         if (configuration.isHosted()) {
             return new DeploymentResult(
                 deploymentId, DeploymentStatus.REGISTERED,
                 StageState.COMPLETED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED,
-                "Release and hosted Deployment registered with TPF Cloud");
+                "Release and hosted Deployment registered with TPF Cloud",
+                applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
         }
         return new DeploymentResult(
             deploymentId, DeploymentStatus.REGISTERED,
             StageState.COMPLETED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED,
-            "Release and customer-managed Deployment registered with TPF Cloud");
+            "Release and customer-managed Deployment registered with TPF Cloud",
+            applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
     }
 
     private void resumeDeployment(Duration requestTimeout) throws DeploymentException {
@@ -230,6 +249,63 @@ final class CloudTarget implements DeploymentTarget {
         if (!returnedActivation.isBlank()) {
             this.activationId = returnedActivation;
         }
+        captureExecutionMetadata(body);
+    }
+
+    private void captureExecutionMetadata(JsonNode body) {
+        String returnedApplicationId = optionalText(body, "applicationId");
+        if (!returnedApplicationId.isBlank()) {
+            this.applicationId = returnedApplicationId;
+        }
+        String returnedExecutionApiPath = optionalText(body, "executionApiPath");
+        if (!returnedExecutionApiPath.isBlank()) {
+            this.executionApiPath = returnedExecutionApiPath;
+        }
+        String returnedConsoleExecutionPath = optionalText(body, "consoleExecutionPath");
+        if (!returnedConsoleExecutionPath.isBlank()) {
+            this.consoleExecutionPath = returnedConsoleExecutionPath;
+        }
+    }
+
+    private String resolveExecutionApiUrl() {
+        if (!executionApiPath.isBlank()) {
+            return resolveLiveUrl(executionApiPath);
+        }
+        if (configuration.isHosted() && !deploymentId.isBlank()) {
+            String fallbackPath = EXECUTION_API_PATH.formatted(
+                CloudTargetConfiguration.encodePathSegment(configuration.organization()),
+                CloudTargetConfiguration.encodePathSegment(configuration.application()),
+                CloudTargetConfiguration.encodePathSegment(configuration.environment()),
+                CloudTargetConfiguration.encodePathSegment(deploymentId));
+            return configuration.endpointUri(fallbackPath).toASCIIString();
+        }
+        return "";
+    }
+
+    private String resolveConsoleExecutionUrl() {
+        if (!consoleExecutionPath.isBlank()) {
+            return resolveLiveUrl(consoleExecutionPath);
+        }
+        if (configuration.isHosted() && !applicationId.isBlank() && !deploymentId.isBlank()) {
+            String fallbackPath = CONSOLE_EXECUTION_PATH.formatted(
+                CloudTargetConfiguration.encodePathSegment(applicationId),
+                CloudTargetConfiguration.encodePathSegment(deploymentId));
+            return configuration.endpointUri(fallbackPath).toASCIIString();
+        }
+        return "";
+    }
+
+    private String resolveLiveUrl(String pathOrUrl) {
+        String trimmed = pathOrUrl == null ? "" : pathOrUrl.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+            URI absolute = URI.create(trimmed);
+            CloudTargetConfiguration.validateEndpointUri(absolute, "TPF Cloud live URL");
+            return absolute.toASCIIString();
+        }
+        return configuration.endpointUri(trimmed).toASCIIString();
     }
 
     private DeploymentException timeoutException() {

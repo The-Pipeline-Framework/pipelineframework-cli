@@ -1,6 +1,7 @@
 package org.pipelineframework.cli;
 
 import java.io.PrintWriter;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -9,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import org.pipelineframework.deployment.api.DeploymentException;
+import org.pipelineframework.deployment.api.DeploymentResult;
 import org.pipelineframework.deployment.api.DeploymentTargetProvider;
 import org.pipelineframework.deployment.core.DeploymentConfiguration;
 import org.pipelineframework.deployment.core.DeploymentEngine;
@@ -16,7 +18,6 @@ import org.pipelineframework.deployment.core.EnvironmentConfiguration;
 import org.pipelineframework.deployment.core.EnvironmentCredentialResolver;
 import org.pipelineframework.deployment.release.CredentialResolver;
 import org.pipelineframework.deployment.release.LoadedRelease;
-import org.pipelineframework.deployment.release.ReleaseLoader;
 import org.pipelineframework.deployment.target.cloud.CloudArtifactUploader;
 import org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration;
 import org.pipelineframework.deployment.target.cloud.CloudTargetProvider;
@@ -28,15 +29,41 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
-@Command(mixinStandardHelpOptions = true, name = "deploy", description = "Deploy an already-produced immutable Release.")
+@Command(
+    mixinStandardHelpOptions = true,
+    name = "deploy",
+    description = "Deploy an already-produced immutable Release or build-to-deploy a compiled hosted worker ZIP.")
 final class DeployCommand implements Callable<Integer> {
     @Parameters(index = "0", description = "Named environment from tpf-deploy.yaml") private String environment;
-    @Option(names = "--release") private Path release;
+    @Option(
+        names = "--release",
+        description = "Path to pipeline-release.json (or template when used with --worker)")
+    private Path release;
     @Option(names = "--config", defaultValue = "tpf-deploy.yaml") private Path config;
     @Option(
         names = "--artifact",
         description = "Upload and verify a local artifact file before deploying (<artifactId>=<path>; repeatable)")
     private List<String> artifacts = new ArrayList<>();
+    @Option(
+        names = "--worker",
+        description = "Validate, upload, and deploy a compiled worker ZIP to a TPF Cloud hosted environment")
+    private Path worker;
+    @Option(names = "--release-version", description = "Override releaseVersion when deploying with --worker")
+    private String releaseVersion;
+    @Option(names = "--artifact-id", description = "Override worker artifactId when deploying with --worker")
+    private String artifactId;
+    @Option(names = "--entry-id", description = "Override deployment entryId when deploying with --worker")
+    private String entryId;
+    @Option(names = "--entry-class", description = "Override Lambda handler entryClass when deploying with --worker")
+    private String entryClass;
+    @Option(
+        names = "--contract",
+        description = "Cross-check compiled pipeline-contract.json against worker archive when deploying with --worker")
+    private Path contract;
+    @Option(
+        names = "--write-release",
+        description = "Write the synthesized s3:// pipeline-release.json to this path when deploying with --worker")
+    private Path writeRelease;
     @Option(names = "--output", defaultValue = "human") private String output;
     @Spec private CommandSpec spec;
 
@@ -56,48 +83,155 @@ final class DeployCommand implements Callable<Integer> {
         PrintWriter error = spec.commandLine().getErr();
         try {
             CliSupport.requireOutput(output);
-            Path descriptor = new ReleasePathLocator().locate(release);
-            DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
-            LoadedRelease releaseIdentity = new ReleaseLoader().load(descriptor);
-            if (artifacts != null && !artifacts.isEmpty()) {
-                uploadAndVerifyArtifacts(loadedConfiguration, releaseIdentity);
-            }
+            validateWorkerOptionCombinations();
+
             Map<String, DeploymentTargetProvider<?>> providers = Map.of(
                 "local-process", new LocalProcessTargetProvider(),
                 "tpf-cloud", new CloudTargetProvider());
             DeploymentEngine engine = new DeploymentEngine(CliSupport.JSON, providers, credentials);
-            var result = engine.deploy(environment, descriptor, Path.of(".tpf"), loadedConfiguration);
-            Map<String, Object> response = new LinkedHashMap<>();
-            response.put("operation", "deploy");
-            response.put("environment", environment);
-            response.put("status", result.status().name());
-            response.put("deploymentId", result.deploymentId());
-            response.put("descriptorDigest", releaseIdentity.descriptorDigest());
-            response.put("pipelineId", releaseIdentity.descriptor().pipelineId());
-            response.put("contractVersion", releaseIdentity.descriptor().contractVersion());
-            response.put("releaseVersion", releaseIdentity.descriptor().releaseVersion());
-            response.put("registration", result.registration().name());
-            response.put("physicalDeployment", result.physicalDeployment().name());
-            response.put("runtimeVerification", result.runtimeVerification().name());
-            response.put("activation", result.activation().name());
-            if (output.equals("json")) CliSupport.json(out, response);
-            else out.printf(
-                "%s deployment %s for %s/%s/%s (%s)%n",
-                result.status(), result.deploymentId(), response.get("pipelineId"), response.get("contractVersion"),
-                response.get("releaseVersion"), response.get("descriptorDigest"));
+
+            if (worker != null) {
+                return executeHostedWorkerDeploy(engine, out);
+            }
+
+            Path descriptor = new ReleasePathLocator().locate(release);
+            DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
+            EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
+            if (envConfig == null) {
+                throw new IllegalArgumentException("Unknown environment " + environment);
+            }
+            LoadedRelease releaseIdentity = engine.loadRelease(descriptor, envConfig);
+            if (artifacts != null && !artifacts.isEmpty()) {
+                uploadAndVerifyArtifacts(envConfig, releaseIdentity);
+            }
+            DeploymentResult result = engine.deploy(environment, descriptor, Path.of(".tpf"), loadedConfiguration);
+            emitDeployOutput(out, result, releaseIdentity, null);
             return 0;
         } catch (Exception e) {
             return CliSupport.failure(e, error);
         }
     }
 
-    private void uploadAndVerifyArtifacts(DeploymentConfiguration loadedConfiguration, LoadedRelease releaseIdentity)
-        throws Exception {
+    private Integer executeHostedWorkerDeploy(DeploymentEngine engine, PrintWriter out) throws Exception {
+        DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
         EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
         if (envConfig == null) {
             throw new IllegalArgumentException("Unknown environment " + environment);
         }
-        if (!"tpf-cloud".equals(envConfig.targetType())) {
+        if (!DeploymentEngine.CLOUD_TARGET_TYPE.equals(envConfig.targetType())) {
+            throw new IllegalArgumentException(
+                "--worker requires a tpf-cloud hosted environment; found target type " + envConfig.targetType());
+        }
+        CloudTargetConfiguration cloudConfig =
+            CliSupport.JSON.convertValue(envConfig.targetConfiguration(), CloudTargetConfiguration.class);
+        if (!cloudConfig.isHosted()) {
+            throw new IllegalArgumentException(
+                "--worker requires a tpf-cloud environment with mode TPF_HOSTED; found mode " + cloudConfig.mode());
+        }
+        if (writeRelease != null && release != null
+            && writeRelease.toAbsolutePath().normalize().equals(release.toAbsolutePath().normalize())) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --release template in place");
+        }
+
+        // 1. Local pre-flight validation BEFORE any network call.
+        HostedWorkerReleaseBuilder.PreparedHostedWorker prepared = new HostedWorkerReleaseBuilder().prepare(
+            new HostedWorkerReleaseBuilder.BuildOptions(
+                worker, release, contract, releaseVersion, artifactId, entryId, entryClass));
+
+        // 2. Upload the validated worker ZIP via presigned S3 intake.
+        CloudArtifactUploader uploader = new CloudArtifactUploader(cloudConfig, credentials);
+        CloudArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.workerZip());
+        if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
+            throw new DeploymentException(
+                DeploymentException.FailureClass.TARGET,
+                "Uploaded worker digest " + uploaded.artifactDigest()
+                    + " does not match local worker digest " + prepared.fileDigest().artifactDigest());
+        }
+        String pinnedArtifactUri = uploaded.pinnedArtifactUri();
+
+        // 3. Synthesize or rewrite clean schema-v2 s3://-only pipeline-release.json (never mutating --release).
+        byte[] cloudReleaseBytes = prepared.buildCloudReleaseBytes(pinnedArtifactUri);
+        LoadedRelease releaseIdentity = DeploymentEngine.loadCloudS3Release(cloudReleaseBytes, prepared.contract());
+        if (writeRelease != null) {
+            Path targetPath = writeRelease.toAbsolutePath().normalize();
+            if (targetPath.getParent() != null) {
+                Files.createDirectories(targetPath.getParent());
+            }
+            Files.write(targetPath, cloudReleaseBytes);
+        }
+
+        // 4. Register, deploy, poll to ACTIVATED, and emit Live URLs.
+        DeploymentResult result = engine.deployCloudRelease(
+            environment, cloudReleaseBytes, Path.of(".tpf"), loadedConfiguration, prepared.contract());
+        emitDeployOutput(out, result, releaseIdentity, pinnedArtifactUri);
+        return 0;
+    }
+
+    private void validateWorkerOptionCombinations() {
+        if (worker != null) {
+            if (artifacts != null && !artifacts.isEmpty()) {
+                throw new IllegalArgumentException("--worker cannot be combined with --artifact");
+            }
+            return;
+        }
+        if (releaseVersion != null || artifactId != null || entryId != null
+            || entryClass != null || contract != null || writeRelease != null) {
+            throw new IllegalArgumentException(
+                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker");
+        }
+    }
+
+    private void emitDeployOutput(
+        PrintWriter out,
+        DeploymentResult result,
+        LoadedRelease releaseIdentity,
+        String uploadedWorkerArtifactUri
+    ) throws Exception {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("operation", "deploy");
+        response.put("environment", environment);
+        response.put("status", result.status().name());
+        response.put("deploymentId", result.deploymentId());
+        response.put("descriptorDigest", releaseIdentity.descriptorDigest());
+        response.put("pipelineId", releaseIdentity.descriptor().pipelineId());
+        response.put("contractVersion", releaseIdentity.descriptor().contractVersion());
+        response.put("releaseVersion", releaseIdentity.descriptor().releaseVersion());
+        response.put("registration", result.registration().name());
+        response.put("physicalDeployment", result.physicalDeployment().name());
+        response.put("runtimeVerification", result.runtimeVerification().name());
+        response.put("activation", result.activation().name());
+        if (!result.applicationId().isBlank()) {
+            response.put("applicationId", result.applicationId());
+        }
+        if (!result.executionApiUrl().isBlank()) {
+            response.put("executionApiUrl", result.executionApiUrl());
+        }
+        if (!result.consoleExecutionUrl().isBlank()) {
+            response.put("consoleExecutionUrl", result.consoleExecutionUrl());
+        }
+        if (uploadedWorkerArtifactUri != null && !uploadedWorkerArtifactUri.isBlank()) {
+            response.put("artifactUri", uploadedWorkerArtifactUri);
+        }
+        if (output.equals("json")) {
+            CliSupport.json(out, response);
+        } else {
+            out.printf(
+                "%s deployment %s for %s/%s/%s (%s)%n",
+                result.status(), result.deploymentId(), response.get("pipelineId"), response.get("contractVersion"),
+                response.get("releaseVersion"), response.get("descriptorDigest"));
+            if (!result.executionApiUrl().isBlank()) {
+                out.printf("Execution API URL: %s%n", result.executionApiUrl());
+            }
+            if (!result.consoleExecutionUrl().isBlank()) {
+                out.printf("Console Execution URL: %s%n", result.consoleExecutionUrl());
+            }
+        }
+    }
+
+    private void uploadAndVerifyArtifacts(EnvironmentConfiguration envConfig, LoadedRelease releaseIdentity)
+        throws Exception {
+        if (!DeploymentEngine.CLOUD_TARGET_TYPE.equals(envConfig.targetType())) {
             throw new IllegalArgumentException(
                 "--artifact upload is supported only for tpf-cloud environments; found target type "
                     + envConfig.targetType());

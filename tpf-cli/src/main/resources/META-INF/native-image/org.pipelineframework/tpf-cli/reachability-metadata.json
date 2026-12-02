@@ -832,10 +832,22 @@
       "type": "org.pipelineframework.cli.DeployCommand",
       "fields": [
         {
+          "name": "artifactId"
+        },
+        {
           "name": "artifacts"
         },
         {
           "name": "config"
+        },
+        {
+          "name": "contract"
+        },
+        {
+          "name": "entryClass"
+        },
+        {
+          "name": "entryId"
         },
         {
           "name": "environment"
@@ -847,7 +859,16 @@
           "name": "release"
         },
         {
+          "name": "releaseVersion"
+        },
+        {
           "name": "spec"
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "writeRelease"
         }
       ],
       "methods": [

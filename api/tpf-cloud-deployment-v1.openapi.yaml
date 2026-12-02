@@ -164,6 +164,9 @@ components:
         deploymentId: {type: string}
         status: {type: string, enum: [REGISTERED, PENDING_ATTACHMENT, WAITING_FOR_WORKER, WAITING_FOR_ROUTING, ACTIVATED]}
         activationId: {type: string}
+        applicationId: {type: string}
+        executionApiPath: {type: string}
+        consoleExecutionPath: {type: string}
         failure: {$ref: '#/components/schemas/WorkerFailure'}
   securitySchemes:
     bearerAuth:

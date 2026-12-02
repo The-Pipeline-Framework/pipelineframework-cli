@@ -107,8 +107,77 @@ class CloudArtifactUploaderTest {
             assertEquals(CloudArtifactUploader.STATUS_UPLOADED, result.status());
             assertEquals("s3://tpf-bucket/tpf/releases/p1/abc/workers/work-and-recovery/function.zip", result.artifactUri());
             assertEquals("ver-42", result.versionId());
+            assertEquals(
+                "s3://tpf-bucket/tpf/releases/p1/abc/workers/work-and-recovery/function.zip?versionId=ver-42",
+                result.pinnedArtifactUri());
             assertEquals(expectedDigest, result.artifactDigest());
             assertEquals(zipBytes.length, result.contentLength());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void pinnedArtifactUriPercentEncodesVersionIdAndPreservesAlreadyPinnedAndNeverForwardsAuthorization() throws Exception {
+        byte[] zipBytes = "pinned-version-worker-zip".getBytes(StandardCharsets.UTF_8);
+        Path archive = temporaryDirectory.resolve("worker-pin.zip");
+        Files.write(archive, zipBytes);
+        String expectedDigest = CloudArtifactUploader.digestFile(archive).artifactDigest();
+        AtomicReference<String> putAuthHeader = new AtomicReference<>("UNSET");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/artifacts/presign", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            String body = JSON.writeValueAsString(Map.of(
+                "status", "UPLOAD_REQUIRED",
+                "uploadUrl", "http://127.0.0.1:" + port + "/s3-pin",
+                "method", "PUT",
+                "headers", Map.of(
+                    "Content-Type", "application/zip",
+                    "Authorization", "Bearer must-not-forward"),
+                "expiresAt", "2026-11-27T02:00:00Z",
+                "artifactUri", "s3://tpf-bucket/key/function.zip",
+                "artifactDigest", expectedDigest,
+                "contentLength", zipBytes.length));
+            byte[] response = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(201, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.createContext("/s3-pin", exchange -> {
+            putAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("x-amz-version-id", "ver/1+a b");
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var config = new CloudTargetConfiguration(
+                URI.create("http://127.0.0.1:" + port),
+                "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN");
+            var uploader = new CloudArtifactUploader(
+                config, ref -> Optional.of(new Credential.Bearer("tpf_tok_no_leak")));
+            var result = uploader.upload("worker-pin", archive);
+
+            assertEquals(null, putAuthHeader.get(), "Presigned PUT must never forward Authorization header");
+            assertEquals("s3://tpf-bucket/key/function.zip", result.artifactUri());
+            assertEquals("s3://tpf-bucket/key/function.zip?versionId=ver%2F1%2Ba%20b", result.pinnedArtifactUri());
+
+            var alreadyPinned = new CloudArtifactUploader.UploadResult(
+                CloudArtifactUploader.STATUS_ALREADY_UPLOADED,
+                "worker-pin",
+                "s3://tpf-bucket/key/function.zip?versionId=existing-v9",
+                "tpf-bucket", "key/function.zip", "existing-v9", expectedDigest, zipBytes.length);
+            assertEquals("s3://tpf-bucket/key/function.zip?versionId=existing-v9", alreadyPinned.pinnedArtifactUri());
+
+            var unversioned = new CloudArtifactUploader.UploadResult(
+                CloudArtifactUploader.STATUS_UPLOADED,
+                "worker-pin",
+                "s3://tpf-bucket/key/function.zip",
+                "tpf-bucket", "key/function.zip", "", expectedDigest, zipBytes.length);
+            assertEquals("s3://tpf-bucket/key/function.zip", unversioned.pinnedArtifactUri());
         } finally {
             server.stop(0);
         }

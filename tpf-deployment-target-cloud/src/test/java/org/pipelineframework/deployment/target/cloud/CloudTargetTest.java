@@ -56,6 +56,9 @@ class CloudTargetTest {
         assertTrue(contract.contains("REGISTERED"));
         assertTrue(contract.contains("TPF_HOSTED"));
         assertTrue(contract.contains("ACTIVATED"));
+        assertTrue(contract.contains("applicationId:"));
+        assertTrue(contract.contains("executionApiPath:"));
+        assertTrue(contract.contains("consoleExecutionPath:"));
     }
 
     @Test
@@ -153,6 +156,87 @@ class CloudTargetTest {
             assertEquals(StageState.COMPLETED, result.runtimeVerification());
             assertEquals(StageState.COMPLETED, result.activation());
             assertTrue(result.message().contains("act-99"));
+            assertEquals(
+                "http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/api/v1/organizations/acme/applications/orders/environments/prod/executions?deploymentId=dep-hosted-1",
+                result.executionApiUrl());
+            assertEquals("", result.consoleExecutionUrl());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void hostedResolvesServerProvidedAndFallbackLiveUrlsFromRegisterAndResume() throws Exception {
+        byte[] descriptorBytes = "{\"schemaVersion\":2,\"releaseVersion\":\"3.0.0\"}\n".getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        // Case 1: Server provides applicationId on register, and executionApiPath + consoleExecutionPath on resume.
+        server.createContext("/explicit/api/v1/organizations/acme/applications/orders/environments/prod/deployments/dep-live-1/resume", exchange -> {
+            byte[] response = ("{\"deploymentId\":\"dep-live-1\",\"status\":\"ACTIVATED\",\"activationId\":\"act-live-1\","
+                + "\"executionApiPath\":\"/api/v1/organizations/acme/applications/orders/environments/prod/executions?deploymentId=dep-live-1\","
+                + "\"consoleExecutionPath\":\"/applications/app-uuid-1/deployments/dep-live-1/executions\"}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.createContext("/explicit/api/v1/organizations/acme/applications/orders/environments/prod/deployments", exchange -> {
+            byte[] response = "{\"deploymentId\":\"dep-live-1\",\"status\":\"WAITING_FOR_WORKER\",\"applicationId\":\"app-uuid-1\"}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(202, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        // Case 2: Server provides only applicationId, omitting executionApiPath and consoleExecutionPath -> fallback resolution!
+        server.createContext("/fallback/api/v1/organizations/acme/applications/orders/environments/prod/deployments", exchange -> {
+            byte[] response = "{\"deploymentId\":\"dep-live-2\",\"status\":\"ACTIVATED\",\"applicationId\":\"app-uuid-2\"}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var services = new DeploymentServices(ref -> Optional.of(new Credential.Bearer("tpf_tok_live_url")));
+            var clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+
+            CloudTarget explicitTarget = new CloudTarget(
+                new CloudTargetConfiguration(
+                    URI.create("http://127.0.0.1:" + port + "/explicit?tenant=acme"),
+                    "acme", "orders", "prod", "TPF_HOSTED", "cloud", 2, 30),
+                services, HttpClient.newHttpClient(), clock, clock::advance);
+            var explicitPlan = explicitTarget.plan(verified(descriptorBytes), new DeploymentRequest("prod", "k-exp"));
+            var explicitResult = explicitTarget.activate(
+                explicitPlan,
+                explicitTarget.verifyRuntime(explicitPlan, explicitTarget.materialize(explicitPlan, explicitTarget.register(explicitPlan))));
+            assertEquals("app-uuid-1", explicitResult.applicationId());
+            assertEquals(
+                "http://127.0.0.1:" + port
+                    + "/explicit/api/v1/organizations/acme/applications/orders/environments/prod/executions?deploymentId=dep-live-1&tenant=acme",
+                explicitResult.executionApiUrl());
+            assertEquals(
+                "http://127.0.0.1:" + port
+                    + "/explicit/applications/app-uuid-1/deployments/dep-live-1/executions?tenant=acme",
+                explicitResult.consoleExecutionUrl());
+
+            CloudTarget fallbackTarget = new CloudTarget(
+                new CloudTargetConfiguration(
+                    URI.create("http://127.0.0.1:" + port + "/fallback"),
+                    "acme", "orders", "prod", "TPF_HOSTED", "cloud", 2, 30),
+                services, HttpClient.newHttpClient(), clock, clock::advance);
+            var fallbackPlan = fallbackTarget.plan(verified(descriptorBytes), new DeploymentRequest("prod", "k-fb"));
+            var fallbackResult = fallbackTarget.activate(
+                fallbackPlan,
+                fallbackTarget.verifyRuntime(fallbackPlan, fallbackTarget.materialize(fallbackPlan, fallbackTarget.register(fallbackPlan))));
+            assertEquals("app-uuid-2", fallbackResult.applicationId());
+            assertEquals(
+                "http://127.0.0.1:" + port
+                    + "/fallback/api/v1/organizations/acme/applications/orders/environments/prod/executions?deploymentId=dep-live-2",
+                fallbackResult.executionApiUrl());
+            assertEquals(
+                "http://127.0.0.1:" + port + "/fallback/applications/app-uuid-2/deployments/dep-live-2/executions",
+                fallbackResult.consoleExecutionUrl());
         } finally {
             server.stop(0);
         }

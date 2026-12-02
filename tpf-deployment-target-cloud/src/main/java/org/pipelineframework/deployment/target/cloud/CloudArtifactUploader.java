@@ -6,9 +6,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -37,7 +39,7 @@ public final class CloudArtifactUploader {
     private static final String STATUS_UPLOAD_REQUIRED = "UPLOAD_REQUIRED";
     private static final Pattern ARTIFACT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
     private static final Set<String> RESTRICTED_HTTP_CLIENT_HEADERS =
-        Set.of("connection", "content-length", "expect", "host", "upgrade");
+        Set.of("authorization", "connection", "content-length", "expect", "host", "upgrade");
     private static final int STREAM_BUFFER_SIZE = 64 * 1024;
 
     private final CloudTargetConfiguration configuration;
@@ -79,12 +81,27 @@ public final class CloudArtifactUploader {
             versionId = versionId == null ? "" : versionId;
             artifactDigest = artifactDigest == null ? "" : artifactDigest;
         }
+
+        public String pinnedArtifactUri() {
+            if (artifactUri.isBlank() || versionId.isBlank()) {
+                return artifactUri;
+            }
+            if (artifactUri.contains("?versionId=") || artifactUri.contains("&versionId=")) {
+                return artifactUri;
+            }
+            String separator = artifactUri.contains("?") ? "&" : "?";
+            String encodedVersionId = URLEncoder.encode(versionId, StandardCharsets.UTF_8).replace("+", "%20");
+            return artifactUri + separator + "versionId=" + encodedVersionId;
+        }
     }
 
     private record StagedArtifact(Path snapshotFile, FileDigest digest) {}
 
     public CloudArtifactUploader(CloudTargetConfiguration configuration, CredentialResolver credentials) {
-        this(configuration, credentials, HttpClient.newHttpClient());
+        this(
+            configuration,
+            credentials,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build());
     }
 
     CloudArtifactUploader(
