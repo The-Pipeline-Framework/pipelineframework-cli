@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -447,7 +447,7 @@ class CloudTargetTest {
 
     @Test
     void configurationValidatesModePollSettingsAndJacksonDefaults() {
-        var mapper = new ObjectMapper();
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
         CloudTargetConfiguration omitted = mapper.convertValue(Map.of(
             "endpoint", "https://api.example.test",
             "organization", "acme",

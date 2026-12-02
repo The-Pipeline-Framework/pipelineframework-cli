@@ -24,10 +24,10 @@ import java.util.concurrent.Flow;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.pipelineframework.config.pipeline.PipelineJson;
 import org.pipelineframework.connector.ConnectionResolutionException;
 import org.pipelineframework.orchestrator.TransitionWorkerSignature;
@@ -181,9 +181,9 @@ public final class LoopbackConnectorAuthenticator {
         try {
             root = JSON.reader()
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .with(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                 .readTree(response.body());
-        } catch (IOException malformed) {
+        } catch (tools.jackson.core.JacksonException malformed) {
             throw new ConnectionResolutionException(
                 "Tier-2 loopback connector host returned malformed JSON for listener authentication", malformed);
         }
@@ -191,9 +191,9 @@ public final class LoopbackConnectorAuthenticator {
             throw new ConnectionResolutionException(
                 "Tier-2 loopback connector host returned non-object JSON for listener authentication");
         }
-        String status = root.path("status").asText("");
-        String echoedChallenge = root.path("challenge").asText("");
-        String actualProof = root.path("proof").asText("");
+        String status = root.path("status").asString("");
+        String echoedChallenge = root.path("challenge").asString("");
+        String actualProof = root.path("proof").asString("");
         if (!"OK".equals(status) || !expectedChallenge.equals(echoedChallenge) || actualProof.isBlank()) {
             throw new ConnectionResolutionException(
                 "Tier-2 loopback connector host returned invalid listener authentication challenge response");

@@ -1,7 +1,7 @@
 package org.pipelineframework.deployment.target.cloud;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -27,7 +27,7 @@ import org.pipelineframework.deployment.release.CredentialReference;
 import org.pipelineframework.deployment.release.VerifiedRelease;
 
 final class CloudTarget implements DeploymentTarget {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private static final Duration MAX_REQUEST_TIMEOUT = Duration.ofSeconds(60);
     static final String RELEASE_MEDIA_TYPE = "application/vnd.tpf.pipeline-release+json";
     static final String DEPLOYMENT_PATH = "/api/v1/organizations/%s/applications/%s/environments/%s/deployments";
@@ -328,7 +328,7 @@ final class CloudTarget implements DeploymentTarget {
     }
 
     static String requiredText(JsonNode node, String field) throws DeploymentException {
-        String value = node.path(field).asText();
+        String value = node.path(field).asString();
         if (value.isBlank()) {
             throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Cloud response is missing " + field);
         }
@@ -337,9 +337,9 @@ final class CloudTarget implements DeploymentTarget {
 
     static String optionalText(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        if (child == null || child.isNull() || !child.isTextual()) {
+        if (child == null || child.isNull() || !child.isString()) {
             return "";
         }
-        return child.asText().trim();
+        return child.asString().trim();
     }
 }

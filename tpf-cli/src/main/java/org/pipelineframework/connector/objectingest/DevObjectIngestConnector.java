@@ -19,8 +19,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.pipelineframework.config.boundary.PipelineObjectFilterConfig;
 import org.pipelineframework.config.boundary.PipelineObjectIdentityConfig;
 import org.pipelineframework.config.boundary.PipelineObjectNamingConfig;
@@ -206,7 +206,7 @@ public final class DevObjectIngestConnector implements ConnectorProvider<DevObje
             return CompletableFuture.supplyAsync(() -> {
                 Config cfg = requireConfig();
                 JsonNode input = invocation.input();
-                String key = input.path("objectKey").asText("").trim();
+                String key = input.path("objectKey").asString("").trim();
                 if (key.isEmpty()) {
                     return new QueryOutcome.TerminalFailure<>("object-invalid-key");
                 }
@@ -234,7 +234,7 @@ public final class DevObjectIngestConnector implements ConnectorProvider<DevObje
                     return new QueryOutcome.Found<>(JSON.readTree(canonical));
                 } catch (SecurityException escape) {
                     return new QueryOutcome.TerminalFailure<>("object-path-escape");
-                } catch (RuntimeException | IOException failure) {
+                } catch (RuntimeException failure) {
                     return new QueryOutcome.TerminalFailure<>("object-read-failed");
                 }
             });
@@ -269,7 +269,7 @@ public final class DevObjectIngestConnector implements ConnectorProvider<DevObje
         ) {
             Config cfg = requireConfig();
             JsonNode input = invocation.input();
-            String key = input.path("objectKey").asText("").trim();
+            String key = input.path("objectKey").asString("").trim();
             if (key.isEmpty()) {
                 return CompletableFuture.completedStage(
                     new CommandOutcome.TerminalFailure<>("object-invalid-key", List.of()));
@@ -278,13 +278,13 @@ public final class DevObjectIngestConnector implements ConnectorProvider<DevObje
                 return CompletableFuture.completedStage(
                     new CommandOutcome.TerminalFailure<>("object-path-escape", List.of()));
             }
-            byte[] payloadBytes = input.path("content").asText("").getBytes(StandardCharsets.UTF_8);
+            byte[] payloadBytes = input.path("content").asString("").getBytes(StandardCharsets.UTF_8);
             if (payloadBytes.length > cfg.maxBytes()) {
                 return CompletableFuture.completedStage(
                     new CommandOutcome.TerminalFailure<>("object-too-large", List.of()));
             }
             String checksum = sha256Hex(payloadBytes);
-            String contentType = input.path("contentType").asText("text/plain; charset=utf-8");
+            String contentType = input.path("contentType").asString("text/plain; charset=utf-8");
             PipelineObjectPublishConfig target = publishConfig(spec.operationId(), cfg.root());
             Optional<String> idemKey = invocation.dispatchIdentity()
                 .map(CommandDispatchIdentity::providerIdempotencyKey);
@@ -307,7 +307,7 @@ public final class DevObjectIngestConnector implements ConnectorProvider<DevObje
                             JSON.readTree(canonical),
                             new CommandConfirmation(CommandMachineConfirmation.PROVIDER_ACKNOWLEDGED, false),
                             List.of());
-                    } catch (IOException | RuntimeException failure) {
+                    } catch (RuntimeException failure) {
                         return new CommandOutcome.TerminalFailure<JsonNode>("object-schema-violation", List.of());
                     }
                 })

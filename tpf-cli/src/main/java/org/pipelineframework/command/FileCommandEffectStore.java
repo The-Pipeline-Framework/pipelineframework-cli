@@ -9,9 +9,9 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import io.smallrye.mutiny.Uni;
 import org.pipelineframework.cli.LocalFileDevStores;
 import org.pipelineframework.config.pipeline.PipelineJson;
@@ -318,8 +318,8 @@ public final class FileCommandEffectStore implements CommandEffectStore {
         if (root.isEmpty() || !root.orElseThrow().isObject()) {
             return;
         }
-        root.orElseThrow().fields().forEachRemaining(entry -> {
-            String encoded = entry.getValue().asText();
+        root.orElseThrow().properties().forEach(entry -> {
+            String encoded = entry.getValue().asString();
             CommandEffectRecordCodec.DecodedSnapshot decoded = codec.decode(encoded);
             entries.put(entry.getKey(), new PersistedEntry(
                 decoded.record(), decoded.inputDeclaredType(), decoded.outputDeclaredType()));

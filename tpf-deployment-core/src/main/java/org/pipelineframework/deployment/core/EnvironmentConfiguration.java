@@ -1,6 +1,6 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 public record EnvironmentConfiguration(String resolverProfile, String targetType, JsonNode targetConfiguration) {
     public EnvironmentConfiguration {

@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -43,7 +43,7 @@ import org.pipelineframework.release.producer.ReleaseProductionRequest;
 import picocli.CommandLine;
 
 class ArtifactAndHostedDeployCommandTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     @TempDir Path temporaryDirectory;
 
     @Test
@@ -131,13 +131,13 @@ class ArtifactAndHostedDeployCommandTest {
             assertFalse(out1.toString().contains(secretToken));
             assertFalse(out1.toString().contains(secretSignature));
             JsonNode json = JSON.readTree(out1.toString());
-            assertEquals("artifact.upload", json.path("operation").asText());
-            assertEquals("UPLOADED", json.path("status").asText());
-            assertEquals("work-and-recovery", json.path("artifactId").asText());
+            assertEquals("artifact.upload", json.path("operation").asString());
+            assertEquals("UPLOADED", json.path("status").asString());
+            assertEquals("work-and-recovery", json.path("artifactId").asString());
             assertEquals("s3://tpf-bucket/tpf/releases/p1/abc/workers/work-and-recovery/function.zip",
-                json.path("artifactUri").asText());
-            assertEquals(expectedDigest, json.path("artifactDigest").asText());
-            assertEquals("v1", json.path("versionId").asText());
+                json.path("artifactUri").asString());
+            assertEquals(expectedDigest, json.path("artifactDigest").asString());
+            assertEquals("v1", json.path("versionId").asString());
 
             // 2. Human output on replay (ALREADY_UPLOADED -> skips PUT)
             StringWriter out2 = new StringWriter();
@@ -235,12 +235,12 @@ class ArtifactAndHostedDeployCommandTest {
             assertArrayEquals(originalDescriptorBytes, postedDescriptorBytes.get());
 
             JsonNode result = JSON.readTree(out.toString());
-            assertEquals("ACTIVATED", result.path("status").asText());
-            assertEquals("dep-hosted-42", result.path("deploymentId").asText());
-            assertEquals("COMPLETED", result.path("registration").asText());
-            assertEquals("COMPLETED", result.path("physicalDeployment").asText());
-            assertEquals("COMPLETED", result.path("runtimeVerification").asText());
-            assertEquals("COMPLETED", result.path("activation").asText());
+            assertEquals("ACTIVATED", result.path("status").asString());
+            assertEquals("dep-hosted-42", result.path("deploymentId").asString());
+            assertEquals("COMPLETED", result.path("registration").asString());
+            assertEquals("COMPLETED", result.path("physicalDeployment").asString());
+            assertEquals("COMPLETED", result.path("runtimeVerification").asString());
+            assertEquals("COMPLETED", result.path("activation").asString());
             assertFalse(out.toString().contains(secretToken));
 
             // Tampered artifact file fails fast BEFORE calling presign or deploy and never mutates descriptor!
