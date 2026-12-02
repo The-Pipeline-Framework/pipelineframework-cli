@@ -169,8 +169,8 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
         .enable(tools.jackson.core.StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
         .build();
-    private static final Duration TIMEOUT = Duration.ofSeconds(15);
-    private static final Duration STEP_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration DEFAULT_STEP_TIMEOUT = Duration.ofSeconds(10);
 
     private final PipelineTemplateConfig template;
     private final PipelineContractDescriptor contract;
@@ -191,6 +191,8 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
     private final Optional<ConnectorRuntimeContext> connectorRuntimeContext;
     private final Optional<Path> replayOutputPath;
     private final Optional<FilePipelineReplayExporter> replayExporter;
+    private final Duration stepTimeout;
+    private final Duration runTimeout;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile HttpServer httpServer;
 
@@ -211,7 +213,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         boolean allowLoopbackHttp
     ) throws IOException {
         this(pipelineYaml, functionHostUri, connectorHostUri, sharedSecret, dataDir,
-            maxRetries, connectorSecrets, allowLoopbackHttp, Optional.empty());
+            maxRetries, connectorSecrets, allowLoopbackHttp, Optional.empty(), Optional.empty());
     }
 
     public TpfLocalDevRuntime(
@@ -225,6 +227,22 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         boolean allowLoopbackHttp,
         Optional<Path> replayOutputPath
     ) throws IOException {
+        this(pipelineYaml, functionHostUri, connectorHostUri, sharedSecret, dataDir,
+            maxRetries, connectorSecrets, allowLoopbackHttp, replayOutputPath, Optional.empty());
+    }
+
+    public TpfLocalDevRuntime(
+        Path pipelineYaml,
+        URI functionHostUri,
+        Optional<URI> connectorHostUri,
+        String sharedSecret,
+        Path dataDir,
+        int maxRetries,
+        Map<String, String> connectorSecrets,
+        boolean allowLoopbackHttp,
+        Optional<Path> replayOutputPath,
+        Optional<Duration> requestedTimeout
+    ) throws IOException {
         Objects.requireNonNull(pipelineYaml, "pipelineYaml must not be null");
         Objects.requireNonNull(functionHostUri, "functionHostUri must not be null");
         Objects.requireNonNull(connectorHostUri, "connectorHostUri must not be null");
@@ -232,7 +250,14 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         Objects.requireNonNull(dataDir, "dataDir must not be null");
         Objects.requireNonNull(connectorSecrets, "connectorSecrets must not be null");
         Objects.requireNonNull(replayOutputPath, "replayOutputPath must not be null");
+        Objects.requireNonNull(requestedTimeout, "requestedTimeout must not be null");
+        requestedTimeout.ifPresent(d -> {
+            if (d.isZero() || d.isNegative()) {
+                throw new IllegalArgumentException("requestedTimeout must be positive");
+            }
+        });
         this.replayOutputPath = replayOutputPath.map(p -> p.toAbsolutePath().normalize());
+        this.stepTimeout = requestedTimeout.orElse(DEFAULT_STEP_TIMEOUT);
 
         this.retryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "tpf-dev-retry-scheduler");
@@ -259,7 +284,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 fps.put(entry.getKey(), entry.getValue().path("definitionFingerprint").asString()));
             this.definitionFingerprints = Map.copyOf(fps);
 
-            PipelineOrchestratorConfig config = DevConfigs.orchestratorConfig(contract.pipelineId(), maxRetries);
+            this.runTimeout = computeRunTimeout(template, yamlConfig, this.stepTimeout, requestedTimeout);
+            long leaseMs = Math.max(Duration.ofMinutes(2).toMillis(), this.runTimeout.toMillis() + 30_000L);
+            PipelineOrchestratorConfig config = DevConfigs.orchestratorConfig(contract.pipelineId(), maxRetries, leaseMs);
             PipelineStepConfig stepConfig = DevConfigs.stepConfig(this.replayOutputPath);
 
             ConnectorSupportHolder connectorHolder = buildConnectorSupport(
@@ -508,7 +535,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         Map<String, PipelineYamlStep> yamlByToken = indexYamlSteps(yamlConfig);
         List<PolyglotConnectorSpec.QueryOperationSpec> polyglotQueries = new ArrayList<>();
         List<PolyglotConnectorSpec.CommandOperationSpec> polyglotCommands = new ArrayList<>();
-        Map<String, ConnectorBindingName> polyglotBindings = new LinkedHashMap<>();
+        Map<String, PolyglotBindingSpec> polyglotBindings = new LinkedHashMap<>();
 
         List<DevHttpConnectorFactory.OperationSpec> httpOps = new ArrayList<>();
         Map<String, HttpBindingSpec> httpBindings = new LinkedHashMap<>();
@@ -547,7 +574,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             Map<String, Object> cfg = binding.config() == null ? Map.of() : binding.config();
 
             if ("polyglot.connector".equalsIgnoreCase(provider)) {
-                polyglotBindings.putIfAbsent(sel.using(), ConnectorBindingName.of(sel.using()));
+                Optional<Integer> declaredTimeoutMs = parsePositiveInt(cfg.get("timeoutMs"));
+                polyglotBindings.putIfAbsent(sel.using(),
+                    new PolyglotBindingSpec(ConnectorBindingName.of(sel.using()), declaredTimeoutMs));
                 if ("query".equals(kind)) {
                     polyglotQueries.add(new PolyglotConnectorSpec.QueryOperationSpec(
                         sel.operation(), major, step.inputTypeName(), step.outputTypeName()));
@@ -823,12 +852,19 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         if (!polyglotQueries.isEmpty() || !polyglotCommands.isEmpty()) {
             PolyglotConnectorSpec spec = new PolyglotConnectorSpec(catalogue, polyglotQueries, polyglotCommands);
             providers.add(new PolyglotConnectorProvider(spec));
-            for (ConnectorBindingName bindingName : polyglotBindings.values()) {
+            int defaultConnectorTimeoutMs = (int) Math.min(Integer.MAX_VALUE, stepTimeout.toMillis());
+            for (PolyglotBindingSpec polyglotBinding : polyglotBindings.values()) {
+                Map<String, Object> bindingConfig = new LinkedHashMap<>();
+                bindingConfig.put("connection", "local-polyglot-host");
+                int effectiveTimeoutMs = Math.max(
+                    defaultConnectorTimeoutMs,
+                    polyglotBinding.timeoutMs().orElse(defaultConnectorTimeoutMs));
+                bindingConfig.put("timeoutMs", effectiveTimeoutMs);
                 bindingDefs.add(new ConnectorBindingDefinition(
-                    bindingName,
+                    polyglotBinding.bindingName(),
                     PolyglotConnectorProvider.PROVIDER_ID,
                     1,
-                    new ConnectorConfigurationDocument(Map.of("connection", "local-polyglot-host"))));
+                    new ConnectorConfigurationDocument(bindingConfig)));
             }
         }
 
@@ -1045,27 +1081,27 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                         new CanonicalFunctionHostStep.Spec(
                             stepId, i, inputType, inputFp, outputType, outputFp,
                             catalogFingerprint, catalogue, functionHostUri, sharedSecret,
-                            STEP_TIMEOUT, cmdId).withDispatchIntentStore(stores.dispatchIntentStore),
+                            stepTimeout, cmdId).withDispatchIntentStore(stores.dispatchIntentStore),
                         allowLoopbackHttp);
                     case "ONE_TO_MANY" -> new CanonicalFunctionHostOneToManyStep(
                         new CanonicalFunctionHostOneToManyStep.Spec(
                             stepId, i, inputType, inputFp, outputType, outputFp,
                             catalogFingerprint, catalogue, functionHostUri, sharedSecret,
-                            STEP_TIMEOUT, STEP_TIMEOUT, cmdId, stores.dispatchIntentStore,
+                            stepTimeout, stepTimeout, cmdId, stores.dispatchIntentStore,
                             4 * 1024 * 1024),
                         allowLoopbackHttp);
                     case "MANY_TO_ONE" -> new CanonicalFunctionHostManyToOneStep(
                         new CanonicalFunctionHostManyToOneStep.Spec(
                             stepId, i, inputType, inputFp, outputType, outputFp,
                             catalogFingerprint, catalogue, functionHostUri, sharedSecret,
-                            STEP_TIMEOUT, cmdId, stores.dispatchIntentStore,
+                            stepTimeout, cmdId, stores.dispatchIntentStore,
                             4 * 1024 * 1024),
                         allowLoopbackHttp);
                     case "MANY_TO_MANY" -> new CanonicalFunctionHostManyToManyStep(
                         new CanonicalFunctionHostManyToManyStep.Spec(
                             stepId, i, inputType, inputFp, outputType, outputFp,
                             catalogFingerprint, catalogue, functionHostUri, sharedSecret,
-                            STEP_TIMEOUT, STEP_TIMEOUT, cmdId, stores.dispatchIntentStore,
+                            stepTimeout, stepTimeout, cmdId, stores.dispatchIntentStore,
                             4 * 1024 * 1024),
                         allowLoopbackHttp);
                     default -> throw new IllegalArgumentException(
@@ -1104,7 +1140,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 ClassLoader previous = Thread.currentThread().getContextClassLoader();
                 Thread.currentThread().setContextClassLoader(orderClassLoader);
                 try {
-                    coordinator.processExecutionWorkItem(item, tcclWorker).await().atMost(TIMEOUT);
+                    coordinator.processExecutionWorkItem(item, tcclWorker).await().atMost(runTimeout);
                 } finally {
                     Thread.currentThread().setContextClassLoader(previous);
                 }
@@ -1114,7 +1150,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
 
     private Map<String, Object> sweepAndDrain(long nowEpochMs) {
         synchronized (queueLock) {
-            var result = coordinator.sweepOnce(nowEpochMs).await().atMost(TIMEOUT);
+            var result = coordinator.sweepOnce(nowEpochMs).await().atMost(runTimeout);
             drainQueue();
             return Map.of(
                 "dueDispatched", result.dispatchedExecutionCount(),
@@ -1137,7 +1173,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             "pipelineId", contract.pipelineId(),
             "contractVersion", contract.contractVersion(),
             "catalogFingerprint", catalogFingerprint,
-            "replayEnabled", replayExporter.isPresent())));
+            "replayEnabled", replayExporter.isPresent(),
+            "stepTimeoutMs", stepTimeout.toMillis(),
+            "runTimeoutMs", runTimeout.toMillis())));
         server.createContext("/runs", this::handleRuns);
         server.createContext("/awaits/complete", this::handleAwaitComplete);
         server.createContext("/sweep", this::handleSweep);
@@ -1167,7 +1205,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                     canonicalBytes);
                 Map<String, Object> view;
                 synchronized (queueLock) {
-                    var accepted = coordinator.executePipelineAsync(input, tenant, key, false).await().atMost(TIMEOUT);
+                    var accepted = coordinator.executePipelineAsync(input, tenant, key, false).await().atMost(runTimeout);
                     drainQueue();
                     view = executionView(tenant, accepted.executionId());
                 }
@@ -1201,9 +1239,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             String completionId = body.path("completionId").asString("comp-" + System.nanoTime());
 
             Optional<AwaitInteractionRecord> found = !interactionId.isBlank()
-                ? stores.interactionStore.get(tenant, interactionId).await().atMost(TIMEOUT)
+                ? stores.interactionStore.get(tenant, interactionId).await().atMost(runTimeout)
                 : (!correlationId.isBlank()
-                    ? stores.interactionStore.findByCorrelation(tenant, correlationId).await().atMost(TIMEOUT)
+                    ? stores.interactionStore.findByCorrelation(tenant, correlationId).await().atMost(runTimeout)
                     : Optional.empty());
             AwaitInteractionRecord interaction = found.orElseThrow(() -> new IllegalArgumentException(
                 !interactionId.isBlank()
@@ -1226,7 +1264,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             synchronized (queueLock) {
                 var result = coordinator.completeAwait(new AwaitCompletionCommand(
                     tenant, resolvedInteractionId, resolvedCorrelationId, completionId, responsePayload,
-                    "local-dev-completer", System.currentTimeMillis())).await().atMost(TIMEOUT);
+                    "local-dev-completer", System.currentTimeMillis())).await().atMost(runTimeout);
                 drainQueue();
                 resp = new LinkedHashMap<>(executionView(tenant, result.record().executionId()));
                 resp.put("duplicate", result.duplicate());
@@ -1255,7 +1293,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
 
     private Map<String, Object> executionView(String tenantId, String executionId) throws IOException {
         ExecutionRecord<Object, Object> rec = stores.executionStore.getExecution(tenantId, executionId)
-            .await().atMost(TIMEOUT).orElseThrow();
+            .await().atMost(runTimeout).orElseThrow();
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("executionId", rec.executionId());
         view.put("tenantId", rec.tenantId());
@@ -1270,7 +1308,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         view.put("deadLetterCount", deadLetters.size());
         if (rec.awaitUnitId() != null) {
             List<AwaitInteractionRecord> ints = stores.interactionStore.findByUnit(tenantId, rec.awaitUnitId())
-                .await().atMost(TIMEOUT);
+                .await().atMost(runTimeout);
             if (!ints.isEmpty()) {
                 AwaitInteractionRecord first = ints.getFirst();
                 view.put("interactionId", first.interactionId());
@@ -1285,7 +1323,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             }
         }
         if (rec.status() == ExecutionStatus.SUCCEEDED) {
-            Object raw = coordinator.getExecutionResultPayload(tenantId, executionId).await().atMost(TIMEOUT);
+            Object raw = coordinator.getExecutionResultPayload(tenantId, executionId).await().atMost(runTimeout);
             Object decoded = raw instanceof SerializedTransitionPayload s
                 ? coordinator.transitionPayloadCodec.decode(s)
                 : raw;
@@ -1843,6 +1881,53 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
     ) {
     }
 
+    private static Duration computeRunTimeout(
+        PipelineTemplateConfig template,
+        PipelineYamlConfig yamlConfig,
+        Duration stepTimeout,
+        Optional<Duration> requestedTimeout
+    ) {
+        Map<String, PipelineYamlStep> yamlByToken = indexYamlSteps(yamlConfig);
+        long totalBudgetMs = 0L;
+        for (PipelineTemplateStep step : template.steps()) {
+            long stepBudgetMs = stepTimeout.toMillis();
+            PipelineYamlStep ys = yamlByToken.get(normalizeToken(step.name()));
+            if (ys != null && ys.operationSelection().isPresent()) {
+                PipelineYamlConnectorBinding binding = yamlConfig.connectors().get(ys.operationSelection().orElseThrow().using());
+                if (binding != null && binding.config() != null) {
+                    Optional<Integer> declaredMs = parsePositiveInt(binding.config().get("timeoutMs"));
+                    if (declaredMs.isPresent()) {
+                        stepBudgetMs = Math.max(stepBudgetMs, declaredMs.orElseThrow());
+                    }
+                }
+            }
+            totalBudgetMs = Math.addExact(totalBudgetMs, stepBudgetMs);
+        }
+        long effectiveMs = Math.max(DEFAULT_TIMEOUT.toMillis(), totalBudgetMs + 15_000L);
+        if (requestedTimeout.isPresent()) {
+            effectiveMs = Math.max(effectiveMs, requestedTimeout.orElseThrow().toMillis());
+        }
+        return Duration.ofMillis(effectiveMs);
+    }
+
+    private static Optional<Integer> parsePositiveInt(Object raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        try {
+            int value = raw instanceof Number n ? n.intValue() : Integer.parseInt(raw.toString().trim());
+            return value > 0 ? Optional.of(value) : Optional.empty();
+        } catch (NumberFormatException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private record PolyglotBindingSpec(
+        ConnectorBindingName bindingName,
+        Optional<Integer> timeoutMs
+    ) {
+    }
+
     private record ObjectBindingSpec(
         ConnectorBindingName bindingName,
         String root,
@@ -2062,7 +2147,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
     private static final class DevConfigs {
         private DevConfigs() { }
 
-        private static PipelineOrchestratorConfig orchestratorConfig(String pipelineId, int maxRetries) {
+        private static PipelineOrchestratorConfig orchestratorConfig(String pipelineId, int maxRetries, long leaseMs) {
             return new PipelineOrchestratorConfig() {
                 @Override public OrchestratorMode mode() { return OrchestratorMode.QUEUE_ASYNC; }
                 @Override public CoordinationHost coordinationHost() { return CoordinationHost.NATIVE; }
@@ -2071,7 +2156,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 @Override public String pipelineId() { return pipelineId; }
                 @Override public String releaseVersion() { return "dev-local"; }
                 @Override public int executionTtlDays() { return 1; }
-                @Override public long leaseMs() { return Duration.ofMinutes(2).toMillis(); }
+                @Override public long leaseMs() { return leaseMs; }
                 @Override public int maxRetries() { return maxRetries; }
                 @Override public Optional<Duration> maxCircuitDeferral() { return Optional.empty(); }
                 @Override public Duration retryDelay() { return Duration.ofMillis(150); }

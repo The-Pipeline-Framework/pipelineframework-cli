@@ -461,6 +461,83 @@ class PolyglotCliEndToEndTest {
     }
 
     @Test
+    void devRuntimeHonorsConnectorTimeoutMsAndCliTimeoutParsing(@TempDir Path temp) throws Exception {
+        assertEquals(Optional.empty(), DevCommand.parseTimeout(null));
+        assertEquals(Optional.of(Duration.ofSeconds(120)), DevCommand.parseTimeout("120s"));
+        assertEquals(Optional.of(Duration.ofMinutes(2)), DevCommand.parseTimeout("2m"));
+        assertEquals(Optional.of(Duration.ofSeconds(90)), DevCommand.parseTimeout("PT90S"));
+        assertEquals(Optional.of(Duration.ofMillis(45_000)), DevCommand.parseTimeout("45000ms"));
+        assertEquals(Optional.of(Duration.ofSeconds(60)), DevCommand.parseTimeout("60"));
+
+        Path yaml = temp.resolve("slow-connector.yaml");
+        Files.writeString(yaml, """
+            version: 3
+            appName: SlowVideoFlow
+            basePackage: com.example.video
+            transport: LOCAL
+            platform: COMPUTE
+            connectors:
+              script-io:
+                provider: polyglot.connector
+                version: 1
+                config:
+                  connection: script-host
+                  timeoutMs: 45000
+              video-io:
+                provider: polyglot.connector
+                version: 1
+                config:
+                  connection: media-host
+                  timeoutMs: 110000
+            types:
+              Req:
+                fields:
+                  - {name: id, type: string}
+              Mid:
+                fields:
+                  - {name: id, type: string}
+              Res:
+                fields:
+                  - {name: id, type: string}
+            steps:
+              - name: Generate Script
+                kind: query
+                using: script-io
+                operation: script.generate
+                operationVersion: 1
+                cardinality: ONE_TO_ONE
+                input: Req
+                output: Mid
+              - name: Compose Video
+                kind: command
+                using: video-io
+                operation: video.compose
+                operationVersion: 1
+                cardinality: ONE_TO_ONE
+                input: Mid
+                output: Res
+            """);
+
+        URI unusedHost = URI.create("http://127.0.0.1:1");
+        HttpClient client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+        try (TpfLocalDevRuntime dev = new TpfLocalDevRuntime(
+            yaml, unusedHost, Optional.of(unusedHost), SHARED_SECRET, temp.resolve("state"), 0,
+            Map.of(), true, Optional.empty(), Optional.of(Duration.ofSeconds(30)))) {
+            HttpServer server = dev.startHttp(0, System.nanoTime(), new PrintWriter(new StringWriter(), true));
+            URI healthUri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/health");
+            HttpResponse<String> resp = client.send(
+                HttpRequest.newBuilder(healthUri).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, resp.statusCode());
+            JsonNode health = JSON.readTree(resp.body());
+            assertEquals(30_000L, health.path("stepTimeoutMs").asLong());
+            assertEquals(45_000L + 110_000L + 15_000L, health.path("runTimeoutMs").asLong());
+        }
+    }
+
+    @Test
     void devRuntimeEmitsNativeReplayDatasetWhenReplayDirConfigured(@TempDir Path temp) throws Exception {
         HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         upstream.createContext("/api/customers/", ex -> {

@@ -879,6 +879,9 @@
           "name": "replayDir"
         },
         {
+          "name": "timeout"
+        },
+        {
           "name": "spec"
         }
       ],

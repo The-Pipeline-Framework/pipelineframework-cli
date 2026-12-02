@@ -84,6 +84,9 @@ class NativeReachabilityMetadataTest {
         assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DevCommand").path("fields").spliterator(), false)
             .anyMatch(field -> "replayDir".equals(field.path("name").asText())),
             "Native metadata must register DevCommand.replayDir");
+        assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DevCommand").path("fields").spliterator(), false)
+            .anyMatch(field -> "timeout".equals(field.path("name").asText())),
+            "Native metadata must register DevCommand.timeout");
         var cloudConfig = org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration.class;
         var constructors = StreamSupport.stream(registration(metadata, cloudConfig.getName()).path("methods").spliterator(), false)
             .filter(method -> "<init>".equals(method.path("name").asString()))
