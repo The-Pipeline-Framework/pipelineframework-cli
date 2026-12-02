@@ -10,22 +10,10 @@
       "type": "[Lorg.pipelineframework.connector.ConnectionRef;"
     },
     {
-      "type": "com.fasterxml.jackson.databind.deser.Deserializers[]"
+      "type": "tools.jackson.databind.deser.Deserializers[]"
     },
     {
-      "type": "com.fasterxml.jackson.databind.ext.Java7SupportImpl",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": []
-        }
-      ]
-    },
-    {
-      "type": "com.fasterxml.jackson.databind.ser.Serializers[]"
-    },
-    {
-      "type": "com.fasterxml.jackson.datatype.jdk8.Jdk8Module"
+      "type": "tools.jackson.databind.ser.Serializers[]"
     },
     {
       "type": "com.sun.crypto.provider.AESCipher$General",
@@ -1226,7 +1214,7 @@
           "parameterTypes": [
             "java.lang.String",
             "java.lang.String",
-            "com.fasterxml.jackson.databind.JsonNode"
+            "tools.jackson.databind.JsonNode"
           ]
         },
         {
@@ -2409,7 +2397,7 @@
   ],
   "resources": [
     {
-      "glob": "META-INF/services/com.fasterxml.jackson.databind.Module"
+      "glob": "META-INF/services/tools.jackson.databind.JacksonModule"
     },
     {
       "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider"

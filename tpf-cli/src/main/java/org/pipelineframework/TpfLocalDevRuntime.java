@@ -30,11 +30,11 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.smallrye.mutiny.Uni;
@@ -150,9 +150,10 @@ import org.pipelineframework.type.CanonicalTypeCatalogue;
  */
 public final class TpfLocalDevRuntime implements AutoCloseable {
 
-    private static final ObjectMapper JSON = PipelineJson.mapper().copy()
+    private static final ObjectMapper JSON = PipelineJson.rebuild()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-        .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+        .enable(tools.jackson.core.StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
+        .build();
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
     private static final Duration STEP_TIMEOUT = Duration.ofSeconds(10);
 
@@ -214,14 +215,14 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             this.contract = JSON.readValue(contractJson, PipelineContractDescriptor.class);
 
             JsonNode contractTree = JSON.readTree(contractJson);
-            this.catalogFingerprint = contractTree.path("canonicalCatalogFingerprint").asText();
+            this.catalogFingerprint = contractTree.path("canonicalCatalogFingerprint").asString();
             Map<String, Map<String, Object>> canonicalTypesMap = JSON.convertValue(
                 contractTree.path("canonicalTypes"),
                 new TypeReference<>() { });
             this.catalogue = CanonicalTypeCatalogue.fromCanonicalTypes(canonicalTypesMap);
             Map<String, String> fps = new LinkedHashMap<>();
-            contractTree.path("canonicalTypes").fields().forEachRemaining(entry ->
-                fps.put(entry.getKey(), entry.getValue().path("definitionFingerprint").asText()));
+            contractTree.path("canonicalTypes").properties().forEach(entry ->
+                fps.put(entry.getKey(), entry.getValue().path("definitionFingerprint").asString()));
             this.definitionFingerprints = Map.copyOf(fps);
 
             PipelineOrchestratorConfig config = DevConfigs.orchestratorConfig(contract.pipelineId(), maxRetries);
@@ -878,8 +879,8 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             String path = ex.getRequestURI().getPath();
             if ("POST".equals(ex.getRequestMethod()) && "/runs".equals(path)) {
                 JsonNode body = JSON.readTree(ex.getRequestBody().readAllBytes());
-                String tenant = body.path("tenantId").asText("default");
-                String key = body.path("executionKey").asText();
+                String tenant = body.path("tenantId").asString("default");
+                String key = body.path("executionKey").asString();
                 String inputType = template.steps().getFirst().inputTypeName();
                 byte[] canonicalBytes = JSON.writeValueAsBytes(body.path("payload"));
                 TypedDurablePayload input = new TypedDurablePayload(
@@ -919,10 +920,10 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 return;
             }
             JsonNode body = JSON.readTree(ex.getRequestBody().readAllBytes());
-            String tenant = body.path("tenantId").asText("default");
-            String interactionId = body.path("interactionId").asText("");
-            String correlationId = body.path("correlationId").asText("");
-            String completionId = body.path("completionId").asText("comp-" + System.nanoTime());
+            String tenant = body.path("tenantId").asString("default");
+            String interactionId = body.path("interactionId").asString("");
+            String correlationId = body.path("correlationId").asString("");
+            String completionId = body.path("completionId").asString("comp-" + System.nanoTime());
 
             Optional<AwaitInteractionRecord> found = !interactionId.isBlank()
                 ? stores.interactionStore.get(tenant, interactionId).await().atMost(TIMEOUT)
@@ -1129,7 +1130,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         } else if (rawSchema instanceof Map<?, ?> schemaMap) {
             try {
                 inputSchema = Optional.of(new McpJsonSchema(JSON.writeValueAsString(schemaMap)));
-            } catch (IOException e) {
+            } catch (tools.jackson.core.JacksonException e) {
                 throw new IllegalArgumentException("Invalid mcp.client inputSchema for operation " + operationId, e);
             }
         }
@@ -1296,11 +1297,11 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                                 outputType, outputFingerprint, catalogFingerprint,
                                 JsonDurablePayloadCodec.ENCODING, JsonDurablePayloadCodec.ENCODING_VERSION,
                                 JSON.writeValueAsBytes(outNode));
-                        } catch (IOException e) {
+                        } catch (tools.jackson.core.JacksonException e) {
                             throw new IllegalStateException("Failed serializing query output", e);
                         }
                     });
-            } catch (IOException e) {
+            } catch (tools.jackson.core.JacksonException e) {
                 return Uni.createFrom().failure(e);
             }
         }
@@ -1344,7 +1345,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                                 outputType, outputFingerprint, catalogFingerprint,
                                 JsonDurablePayloadCodec.ENCODING, JsonDurablePayloadCodec.ENCODING_VERSION,
                                 JSON.writeValueAsBytes(outNode));
-                        } catch (IOException e) {
+                        } catch (tools.jackson.core.JacksonException e) {
                             throw new IllegalStateException("Failed serializing command output", e);
                         }
                     });

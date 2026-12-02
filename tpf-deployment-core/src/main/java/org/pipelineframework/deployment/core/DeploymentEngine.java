@@ -1,6 +1,6 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -94,7 +94,7 @@ public final class DeploymentEngine {
         PipelineReleaseDescriptor descriptor;
         try {
             descriptor = PipelineJson.mapper().readValue(originalBytes, PipelineReleaseDescriptor.class);
-        } catch (IOException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new ReleaseVerificationException(
                 ReleaseVerificationException.Category.DESCRIPTOR,
                 "Failed to parse Pipeline Release Descriptor: " + e.getMessage(),
@@ -232,7 +232,7 @@ public final class DeploymentEngine {
         }
         try {
             return PipelineJson.mapper().readValue(rawBytes, PipelineReleaseDescriptor.class);
-        } catch (IOException ignored) {
+        } catch (tools.jackson.core.JacksonException ignored) {
             return null;
         }
     }

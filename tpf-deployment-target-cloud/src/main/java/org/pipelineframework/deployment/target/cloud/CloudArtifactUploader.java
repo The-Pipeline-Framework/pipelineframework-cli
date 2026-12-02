@@ -1,7 +1,7 @@
 package org.pipelineframework.deployment.target.cloud;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -31,7 +31,7 @@ import org.pipelineframework.deployment.release.CredentialResolver;
 
 /** Presigned immutable artifact intake client for TPF Cloud Regional Hosted environments. */
 public final class CloudArtifactUploader {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     static final String PRESIGN_PATH =
         "/api/v1/organizations/%s/applications/%s/environments/%s/artifacts/presign";
     public static final String STATUS_UPLOADED = "UPLOADED";
@@ -299,7 +299,7 @@ public final class CloudArtifactUploader {
         byte[] bodyBytes;
         try {
             bodyBytes = JSON.writeValueAsBytes(payload);
-        } catch (IOException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET, "Failed to encode artifact presign request", e);
         }
@@ -332,7 +332,7 @@ public final class CloudArtifactUploader {
             Thread.currentThread().interrupt();
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET, "Cloud artifact presign request interrupted", e);
-        } catch (IOException e) {
+        } catch (IOException | tools.jackson.core.JacksonException e) {
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET, "Cloud artifact presign request failed", e);
         }
@@ -386,15 +386,15 @@ public final class CloudArtifactUploader {
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET, "TPF Cloud presign response headers must be a JSON object");
         }
-        Iterator<Map.Entry<String, JsonNode>> fields = headersNode.fields();
+        Iterator<Map.Entry<String, JsonNode>> fields = headersNode.properties().iterator();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> entry = fields.next();
-            if (!entry.getValue().isTextual()) {
+            if (!entry.getValue().isString()) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
                     "TPF Cloud presign response header value must be text for " + entry.getKey());
             }
-            headers.put(entry.getKey(), entry.getValue().asText());
+            headers.put(entry.getKey(), entry.getValue().asString());
         }
         return headers;
     }

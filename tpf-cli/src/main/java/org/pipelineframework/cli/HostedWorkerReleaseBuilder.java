@@ -1,6 +1,7 @@
 package org.pipelineframework.cli;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -443,7 +444,7 @@ final class HostedWorkerReleaseBuilder {
         PipelineContractDescriptor contract;
         try {
             contract = PipelineJson.mapper().readValue(contractBytes, PipelineContractDescriptor.class);
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new IllegalArgumentException(
                 "Invalid " + CONTRACT_ENTRY + " inside worker archive: " + e.getMessage(), e);
         }
@@ -485,7 +486,7 @@ final class HostedWorkerReleaseBuilder {
         JsonNode overrideNode;
         try {
             overrideNode = PipelineJson.mapper().readTree(Files.readAllBytes(normalized));
-        } catch (IOException e) {
+        } catch (IOException | JacksonException e) {
             throw new IllegalArgumentException("Failed to parse --contract file: " + contractOverridePath, e);
         }
         if (!zipContractNode.equals(overrideNode)) {

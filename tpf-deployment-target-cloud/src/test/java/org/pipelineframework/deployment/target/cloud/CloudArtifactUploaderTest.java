@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -27,7 +27,7 @@ import org.pipelineframework.deployment.api.DeploymentException;
 import org.pipelineframework.deployment.release.Credential;
 
 class CloudArtifactUploaderTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     @TempDir Path temporaryDirectory;
 
     @Test
@@ -96,8 +96,8 @@ class CloudArtifactUploaderTest {
 
             var result = uploader.upload("work-and-recovery", archive);
 
-            assertEquals("work-and-recovery", presignRequest.get().path("artifactId").asText());
-            assertEquals(expectedDigest, presignRequest.get().path("artifactDigest").asText());
+            assertEquals("work-and-recovery", presignRequest.get().path("artifactId").asString());
+            assertEquals(expectedDigest, presignRequest.get().path("artifactDigest").asString());
             assertEquals(zipBytes.length, presignRequest.get().path("contentLength").asLong());
             assertEquals(1, putCalls.get());
             assertArrayEquals(zipBytes, uploadedBytes.get());

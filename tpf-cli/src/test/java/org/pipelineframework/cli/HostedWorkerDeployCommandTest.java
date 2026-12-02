@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -42,7 +42,7 @@ import org.pipelineframework.orchestrator.release.PipelineReleaseDescriptor;
 import picocli.CommandLine;
 
 class HostedWorkerDeployCommandTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private static final String LAMBDA_HANDLER_JAR = "lib/io.quarkus.quarkus-amazon-lambda-http-3.39.2.jar";
     private static final String LAMBDA_HANDLER_CLASS_ENTRY =
         "io/quarkus/amazon/lambda/http/LambdaHttpHandler.class";
@@ -80,7 +80,7 @@ class HostedWorkerDeployCommandTest {
             callOrder.add("presign");
             assertEquals("Bearer " + secretToken, exchange.getRequestHeaders().getFirst("Authorization"));
             JsonNode req = JSON.readTree(exchange.getRequestBody().readAllBytes());
-            String reqArtifactId = req.path("artifactId").asText();
+            String reqArtifactId = req.path("artifactId").asString();
             String body = JSON.writeValueAsString(Map.of(
                 "status", "UPLOAD_REQUIRED",
                 "uploadUrl", "http://127.0.0.1:" + port + "/s3/put/" + reqArtifactId,
@@ -178,20 +178,20 @@ class HostedWorkerDeployCommandTest {
             assertEquals(HostedWorkerReleaseBuilder.HOSTED_REST_WORKER_TRIGGER, posted.deployment().entries().getFirst().trigger());
 
             JsonNode result = JSON.readTree(jsonOut.toString());
-            assertEquals("ACTIVATED", result.path("status").asText());
-            assertEquals("dep-worker-1", result.path("deploymentId").asText());
-            assertEquals("app-123", result.path("applicationId").asText());
-            assertEquals("1.2.3-rc1", result.path("releaseVersion").asText());
+            assertEquals("ACTIVATED", result.path("status").asString());
+            assertEquals("dep-worker-1", result.path("deploymentId").asString());
+            assertEquals("app-123", result.path("applicationId").asString());
+            assertEquals("1.2.3-rc1", result.path("releaseVersion").asString());
             assertEquals(
                 "s3://tpf-bucket/tpf/releases/orders/hash/workers/orders-worker-app/function.zip?versionId=ver%2F99%2Ba",
-                result.path("artifactUri").asText());
+                result.path("artifactUri").asString());
             assertEquals(
                 "http://127.0.0.1:" + port
                     + "/api/v1/organizations/acme/applications/orders/environments/staging/executions?deploymentId=dep-worker-1",
-                result.path("executionApiUrl").asText());
+                result.path("executionApiUrl").asString());
             assertEquals(
                 "http://127.0.0.1:" + port + "/applications/app-123/deployments/dep-worker-1/executions",
-                result.path("consoleExecutionUrl").asText());
+                result.path("consoleExecutionUrl").asString());
             assertFalse(jsonOut.toString().contains(secretToken));
 
             // 2. Human output (omitting --release-version -> derived from pom.xml version + short sha256!)
@@ -236,11 +236,11 @@ class HostedWorkerDeployCommandTest {
             assertEquals(0, exitS3, s3Err.toString());
             assertEquals(List.of("deploy", "resume"), callOrder);
             JsonNode s3Result = JSON.readTree(s3Out.toString());
-            assertEquals("ACTIVATED", s3Result.path("status").asText());
-            assertEquals("dep-worker-1", s3Result.path("deploymentId").asText());
+            assertEquals("ACTIVATED", s3Result.path("status").asString());
+            assertEquals("dep-worker-1", s3Result.path("deploymentId").asString());
             assertEquals(
                 "http://127.0.0.1:" + port + "/applications/app-123/deployments/dep-worker-1/executions",
-                s3Result.path("consoleExecutionUrl").asText());
+                s3Result.path("consoleExecutionUrl").asString());
         } finally {
             server.stop(0);
         }

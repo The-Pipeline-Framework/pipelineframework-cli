@@ -7,8 +7,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.StreamSupport;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineReleaseDeployment;
@@ -22,7 +22,7 @@ class NativeReachabilityMetadataTest {
             PipelineReleaseDeployment.class, PipelineReleaseDeployment.Entry.class,
             PipelineReleaseDeployment.Binding.class, PipelineReleaseDeployment.Check.class)) {
             var constructors = StreamSupport.stream(registration(metadata, record.getName()).path("methods").spliterator(), false)
-                .filter(method -> "<init>".equals(method.path("name").asText()))
+                .filter(method -> "<init>".equals(method.path("name").asString()))
                 .map(method -> StreamSupport.stream(method.path("parameterTypes").spliterator(), false)
                     .map(JsonNode::asText).toList())
                 .toList();
@@ -35,7 +35,7 @@ class NativeReachabilityMetadataTest {
             if (record == PipelineContractDescriptor.class) continue;
             for (var component : record.getRecordComponents()) {
                 assertTrue(StreamSupport.stream(registration(metadata, record.getName()).path("methods").spliterator(), false)
-                    .anyMatch(method -> component.getAccessor().getName().equals(method.path("name").asText())
+                    .anyMatch(method -> component.getAccessor().getName().equals(method.path("name").asString())
                         && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()),
                     () -> "Native metadata must register accessor " + record.getName() + "." + component.getName() + "()");
             }
@@ -46,7 +46,7 @@ class NativeReachabilityMetadataTest {
     void registersTheReleaseMixinThatOmitsAbsentDeploymentFromSchemaOne() throws Exception {
         var mixin = registration(metadata(), "org.pipelineframework.config.pipeline.PipelineJson$PipelineReleaseDescriptorMixin");
         assertTrue(StreamSupport.stream(mixin.path("methods").spliterator(), false)
-            .anyMatch(method -> "deployment".equals(method.path("name").asText())
+            .anyMatch(method -> "deployment".equals(method.path("name").asString())
                 && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()));
     }
 
@@ -70,7 +70,7 @@ class NativeReachabilityMetadataTest {
         }
         var cloudConfig = org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration.class;
         var constructors = StreamSupport.stream(registration(metadata, cloudConfig.getName()).path("methods").spliterator(), false)
-            .filter(method -> "<init>".equals(method.path("name").asText()))
+            .filter(method -> "<init>".equals(method.path("name").asString()))
             .map(method -> StreamSupport.stream(method.path("parameterTypes").spliterator(), false)
                 .map(JsonNode::asText).toList())
             .toList();
@@ -81,7 +81,7 @@ class NativeReachabilityMetadataTest {
         for (String fieldName : List.of(
             "artifacts", "worker", "releaseVersion", "artifactId", "entryId", "entryClass", "contract", "writeRelease")) {
             assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
-                .anyMatch(field -> fieldName.equals(field.path("name").asText())),
+                .anyMatch(field -> fieldName.equals(field.path("name").asString())),
                 "Native metadata must register DeployCommand." + fieldName);
         }
     }
@@ -90,13 +90,13 @@ class NativeReachabilityMetadataTest {
         String resource = "META-INF/native-image/org.pipelineframework/tpf-cli/reachability-metadata.json";
         try (var input = NativeReachabilityMetadataTest.class.getClassLoader().getResourceAsStream(resource)) {
             assertNotNull(input, "Native reachability metadata must be packaged with the CLI");
-            return new ObjectMapper().readTree(input);
+            return tools.jackson.databind.json.JsonMapper.builder().build().readTree(input);
         }
     }
 
     private static JsonNode registration(JsonNode metadata, String type) {
         return StreamSupport.stream(metadata.path("reflection").spliterator(), false)
-            .filter(entry -> type.equals(entry.path("type").asText()))
+            .filter(entry -> type.equals(entry.path("type").asString()))
             .findFirst().orElseThrow(() -> new AssertionError("Missing native metadata for " + type));
     }
 }

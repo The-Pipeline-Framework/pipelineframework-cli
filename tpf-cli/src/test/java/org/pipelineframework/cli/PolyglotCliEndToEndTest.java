@@ -25,10 +25,10 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -46,9 +46,10 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class PolyglotCliEndToEndTest {
 
-    private static final ObjectMapper JSON = PipelineJson.mapper().copy()
+    private static final ObjectMapper JSON = PipelineJson.rebuild()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-        .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+        .enable(tools.jackson.core.StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
+        .build();
     private static final String SHARED_SECRET = "tpf-cli-e2e-shared-secret";
 
     private static final String AWAIT_PIPELINE_YAML = """
@@ -119,9 +120,9 @@ class PolyglotCliEndToEndTest {
             .execute("generate", "--pipeline", yaml.toString(), "--lang", "ts", "--out", tsOut.toString(), "--output", "json");
         assertEquals(0, tsCode, tsStderr.toString());
         JsonNode tsJson = JSON.readTree(tsStdout.toString());
-        assertEquals("GENERATED", tsJson.path("status").asText());
-        assertEquals("OrderApprovalFlow", tsJson.path("pipelineId").asText());
-        assertEquals("typescript", tsJson.path("target").asText());
+        assertEquals("GENERATED", tsJson.path("status").asString());
+        assertEquals("OrderApprovalFlow", tsJson.path("pipelineId").asString());
+        assertEquals("typescript", tsJson.path("target").asString());
         assertTrue(Files.isRegularFile(tsOut.resolve("types.ts")));
         assertTrue(Files.isRegularFile(tsOut.resolve("host.ts")));
         assertTrue(Files.isRegularFile(tsOut.resolve("META-INF/pipeline/pipeline-contract.json")));
@@ -134,8 +135,8 @@ class PolyglotCliEndToEndTest {
             .execute("generate", "--pipeline", yaml.toString(), "--lang", "py", "--out", pyOut.toString(), "--output", "json");
         assertEquals(0, pyCode, pyStderr.toString());
         JsonNode pyJson = JSON.readTree(pyStdout.toString());
-        assertEquals("python", pyJson.path("target").asText());
-        assertEquals(tsJson.path("contractVersion").asText(), pyJson.path("contractVersion").asText());
+        assertEquals("python", pyJson.path("target").asString());
+        assertEquals(tsJson.path("contractVersion").asString(), pyJson.path("contractVersion").asString());
         assertTrue(Files.isRegularFile(pyOut.resolve("types.py")));
         assertTrue(Files.isRegularFile(pyOut.resolve("host.py")));
 
@@ -235,14 +236,14 @@ class PolyglotCliEndToEndTest {
                 // 1. Submit run -> Step 0 runs in Node, Step 1 suspends in durable Await on disk
                 JsonNode run1 = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"exec-await-1","payload":{"orderSeq":9007199254740993,"amount":12345.6789,"mode":"OK"}}""");
-                assertEquals("WAITING_EXTERNAL", run1.path("status").asText(), run1.toString());
-                executionId = run1.path("executionId").asText();
-                interactionId = run1.path("interactionId").asText();
-                correlationId = run1.path("correlationId").asText();
+                assertEquals("WAITING_EXTERNAL", run1.path("status").asString(), run1.toString());
+                executionId = run1.path("executionId").asString();
+                interactionId = run1.path("interactionId").asString();
+                correlationId = run1.path("correlationId").asString();
                 assertFalse(interactionId.isBlank());
                 // Verify Step 0's high-precision int64 (> Number.MAX_SAFE_INTEGER) & decimal output persisted in Await request payload.
-                assertEquals("9007199254740994", run1.path("awaitRequestPayload").path("orderSeq").asText());
-                assertEquals("12345.6789", run1.path("awaitRequestPayload").path("amount").asText());
+                assertEquals("9007199254740994", run1.path("awaitRequestPayload").path("orderSeq").asString());
+                assertEquals("12345.6789", run1.path("awaitRequestPayload").path("amount").asString());
             }
 
             // 2. Hard restart: brand-new TpfLocalDevRuntime #2 on the same dataDir
@@ -254,10 +255,10 @@ class PolyglotCliEndToEndTest {
 
                 // Reloaded state from disk preserves high-precision Step 0 output across restart
                 JsonNode reloaded = getJson(client, devUri2.resolve("/runs/t1/" + executionId));
-                assertEquals("WAITING_EXTERNAL", reloaded.path("status").asText());
-                assertEquals(interactionId, reloaded.path("interactionId").asText());
-                assertEquals("9007199254740994", reloaded.path("awaitRequestPayload").path("orderSeq").asText());
-                assertEquals("12345.6789", reloaded.path("awaitRequestPayload").path("amount").asText());
+                assertEquals("WAITING_EXTERNAL", reloaded.path("status").asString());
+                assertEquals(interactionId, reloaded.path("interactionId").asString());
+                assertEquals("9007199254740994", reloaded.path("awaitRequestPayload").path("orderSeq").asString());
+                assertEquals("12345.6789", reloaded.path("awaitRequestPayload").path("amount").asString());
 
                 // GET /sweep must be rejected with HTTP 405
                 HttpResponse<String> getSweep = client.send(
@@ -268,13 +269,13 @@ class PolyglotCliEndToEndTest {
                 // Complete Await using correlationId ONLY (no interactionId) -> resumes ONLY Step 2!
                 JsonNode completed = postJson(client, devUri2.resolve("/awaits/complete"),
                     "{\"tenantId\":\"t1\",\"correlationId\":\"" + correlationId
-                        + "\",\"payload\":{\"orderSeq\":" + reloaded.path("awaitRequestPayload").path("orderSeq").asText()
-                        + ",\"amount\":" + reloaded.path("awaitRequestPayload").path("amount").asText()
+                        + "\",\"payload\":{\"orderSeq\":" + reloaded.path("awaitRequestPayload").path("orderSeq").asString()
+                        + ",\"amount\":" + reloaded.path("awaitRequestPayload").path("amount").asString()
                         + ",\"approver\":\"alice\"}}");
-                assertEquals("SUCCEEDED", completed.path("status").asText(), completed.toString());
-                assertEquals("9007199254740994", completed.path("result").path("orderSeq").asText());
-                assertEquals("12345.6789", completed.path("result").path("settledAmount").asText());
-                assertEquals("alice", completed.path("result").path("approver").asText());
+                assertEquals("SUCCEEDED", completed.path("status").asString(), completed.toString());
+                assertEquals("9007199254740994", completed.path("result").path("orderSeq").asString());
+                assertEquals("12345.6789", completed.path("result").path("settledAmount").asString());
+                assertEquals("alice", completed.path("result").path("approver").asString());
 
                 JsonNode countsAfterAwait = JSON.readTree(Files.readString(countsFile));
                 assertEquals(1, countsAfterAwait.path("validate").asInt(), "Step 0 must not re-run after restart");
@@ -283,26 +284,26 @@ class PolyglotCliEndToEndTest {
                 // 3. BUSINESS_REJECTION -> immediate terminal FAILED with step index & commandId, 0 retries
                 JsonNode rejected = postJson(client, devUri2.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"exec-reject-1","payload":{"orderSeq":10,"amount":1.00,"mode":"REJECT"}}""");
-                assertEquals("FAILED", rejected.path("status").asText(), rejected.toString());
+                assertEquals("FAILED", rejected.path("status").asString(), rejected.toString());
                 assertEquals(0, rejected.path("failedStepIndex").asInt());
-                assertEquals("cmd-validate-order", rejected.path("failedCommandId").asText());
+                assertEquals("cmd-validate-order", rejected.path("failedCommandId").asString());
 
                 // 4. TRANSIENT -> WAIT_RETRY -> automatically retried by background timer without client /sweep!
                 JsonNode retryRun = postJson(client, devUri2.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"exec-retry-1","payload":{"orderSeq":20,"amount":2.50,"mode":"TRANSIENT_ONCE"}}""");
-                assertEquals("WAIT_RETRY", retryRun.path("status").asText(), retryRun.toString());
-                String retryExecId = retryRun.path("executionId").asText();
+                assertEquals("WAIT_RETRY", retryRun.path("status").asString(), retryRun.toString());
+                String retryExecId = retryRun.path("executionId").asString();
                 JsonNode afterAutoRetry = null;
                 long deadline = System.currentTimeMillis() + 5_000L;
                 while (System.currentTimeMillis() < deadline) {
                     afterAutoRetry = getJson(client, devUri2.resolve("/runs/t1/" + retryExecId));
-                    if ("WAITING_EXTERNAL".equals(afterAutoRetry.path("status").asText())) {
+                    if ("WAITING_EXTERNAL".equals(afterAutoRetry.path("status").asString())) {
                         break;
                     }
                     Thread.sleep(50);
                 }
                 assertNotNull(afterAutoRetry);
-                assertEquals("WAITING_EXTERNAL", afterAutoRetry.path("status").asText(), afterAutoRetry.toString());
+                assertEquals("WAITING_EXTERNAL", afterAutoRetry.path("status").asString(), afterAutoRetry.toString());
             }
         } finally {
             nodeProc.destroy();
@@ -428,9 +429,9 @@ class PolyglotCliEndToEndTest {
 
                 JsonNode firstRun = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"bill-1","payload":{"customerId":"cust-42","tier":"vip"}}""");
-                assertEquals("SUCCEEDED", firstRun.path("status").asText(), firstRun.toString());
-                assertEquals("ch-9001", firstRun.path("result").path("chargeId").asText());
-                assertEquals("CAPTURED", firstRun.path("result").path("status").asText());
+                assertEquals("SUCCEEDED", firstRun.path("status").asString(), firstRun.toString());
+                assertEquals("ch-9001", firstRun.path("result").path("chargeId").asString());
+                assertEquals("CAPTURED", firstRun.path("result").path("status").asString());
                 assertFalse(seenIdemKey.get().isBlank());
                 assertEquals(1, lookupCalls.get());
                 assertEquals(1, chargeCalls.get());
@@ -449,8 +450,8 @@ class PolyglotCliEndToEndTest {
 
                 JsonNode secondRun = postJson(client, devUri2.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"bill-2","payload":{"customerId":"cust-42","tier":"vip"}}""");
-                assertEquals("SUCCEEDED", secondRun.path("status").asText(), secondRun.toString());
-                assertEquals("ch-9001", secondRun.path("result").path("chargeId").asText());
+                assertEquals("SUCCEEDED", secondRun.path("status").asString(), secondRun.toString());
+                assertEquals("ch-9001", secondRun.path("result").path("chargeId").asString());
                 assertEquals(1, chargeCalls.get(),
                     "Persisted CommandEffectStore must return recorded outcome across restarts without re-dispatching");
             }
@@ -535,7 +536,7 @@ class PolyglotCliEndToEndTest {
                         ex.sendResponseHeaders(404, resp.length);
                         try (OutputStream os = ex.getResponseBody()) { os.write(resp); }
                     } else {
-                        String ch = JSON.readTree(body).path("challenge").asText();
+                        String ch = JSON.readTree(body).path("challenge").asString();
                         String wrong = org.pipelineframework.LoopbackConnectorAuthenticator.computeExpectedProof("attacker-secret", ch);
                         byte[] resp = ("{\"status\":\"OK\",\"challenge\":\"" + ch + "\",\"proof\":\"" + wrong + "\"}")
                             .getBytes(StandardCharsets.UTF_8);
@@ -561,7 +562,7 @@ class PolyglotCliEndToEndTest {
                     URI devUri = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
                     JsonNode run = postJson(client, devUri.resolve("/runs"),
                         "{\"tenantId\":\"t1\",\"executionKey\":\"rogue-" + mode + "\",\"payload\":{\"symbol\":\"EURUSD\"}}");
-                    assertEquals("FAILED", run.path("status").asText(), "Mode " + mode + " must fail closed: " + run);
+                    assertEquals("FAILED", run.path("status").asString(), "Mode " + mode + " must fail closed: " + run);
                 }
                 assertEquals(0, connectorCalls.get(),
                     "Connector endpoints must never be called when listener auth fails (" + mode + ")");
@@ -579,7 +580,7 @@ class PolyglotCliEndToEndTest {
         legitimate.createContext(org.pipelineframework.LoopbackConnectorAuthenticator.CHALLENGE_PATH, ex -> {
             challengeCalls.incrementAndGet();
             byte[] body = ex.getRequestBody().readAllBytes();
-            String ch = JSON.readTree(body).path("challenge").asText();
+            String ch = JSON.readTree(body).path("challenge").asString();
             String proof = org.pipelineframework.LoopbackConnectorAuthenticator.computeExpectedProof(SHARED_SECRET, ch);
             byte[] resp = ("{\"status\":\"OK\",\"challenge\":\"" + ch + "\",\"proof\":\"" + proof + "\"}")
                 .getBytes(StandardCharsets.UTF_8);
@@ -589,8 +590,8 @@ class PolyglotCliEndToEndTest {
         });
         legitimate.createContext("/tpf/connector/query/fx.quote", ex -> {
             JsonNode root = JSON.readTree(ex.getRequestBody().readAllBytes());
-            String sym = root.path("input").path("symbol").asText();
-            String sec = root.path("secrets").path("stripe-key").asText();
+            String sym = root.path("input").path("symbol").asString();
+            String sec = root.path("secrets").path("stripe-key").asString();
             byte[] resp = ("{\"outcome\":\"FOUND\",\"payload\":{\"symbol\":\"" + sym + "\",\"seenSecret\":\"" + sec + "\"}}")
                 .getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -599,8 +600,8 @@ class PolyglotCliEndToEndTest {
         });
         legitimate.createContext("/tpf/connector/command/trade.commit/dispatch", ex -> {
             JsonNode root = JSON.readTree(ex.getRequestBody().readAllBytes());
-            commandSeenSecret.set(root.path("secrets").path("stripe-key").asText());
-            String sym = root.path("input").path("symbol").asText();
+            commandSeenSecret.set(root.path("secrets").path("stripe-key").asString());
+            String sym = root.path("input").path("symbol").asString();
             byte[] resp = ("{\"outcome\":\"SUCCEEDED\",\"payload\":{\"symbol\":\"" + sym + "\",\"receiptId\":\"rcpt-ok-1\"}}")
                 .getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -618,8 +619,8 @@ class PolyglotCliEndToEndTest {
                 URI devUri = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
                 JsonNode run = postJson(client, devUri.resolve("/runs"),
                     "{\"tenantId\":\"t1\",\"executionKey\":\"legit-1\",\"payload\":{\"symbol\":\"EURUSD\"}}");
-                assertEquals("SUCCEEDED", run.path("status").asText(), run.toString());
-                assertEquals("rcpt-ok-1", run.path("result").path("receiptId").asText());
+                assertEquals("SUCCEEDED", run.path("status").asString(), run.toString());
+                assertEquals("rcpt-ok-1", run.path("result").path("receiptId").asString());
                 assertTrue(challengeCalls.get() >= 2, "Must authenticate listener before Query and Command");
                 assertEquals(scopedSecret, commandSeenSecret.get());
             }
@@ -784,24 +785,24 @@ class PolyglotCliEndToEndTest {
                         ]
                       }
                     }""");
-                assertEquals("SUCCEEDED", run.path("status").asText(), run.toString());
+                assertEquals("SUCCEEDED", run.path("status").asString(), run.toString());
                 assertEquals(2, run.path("result").path("count").asInt());
-                assertEquals("9007199254740995", run.path("result").path("maxSeq").asText());
-                assertEquals("303.750000000000000003", run.path("result").path("totalAmount").asText());
+                assertEquals("9007199254740995", run.path("result").path("maxSeq").asString());
+                assertEquals("303.750000000000000003", run.path("result").path("totalAmount").asString());
             }
 
             // Focused full-duplex transport proof against the same live generated TS host:
             // withhold entry #2 and request completion until output #1 arrives from /duplex.
             String contractJson = Files.readString(tsOut.resolve("META-INF/pipeline/pipeline-contract.json"));
             JsonNode contractTree = JSON.readTree(contractJson);
-            String catalogFp = contractTree.path("canonicalCatalogFingerprint").asText();
+            String catalogFp = contractTree.path("canonicalCatalogFingerprint").asString();
             Map<String, Map<String, Object>> typesMap = JSON.convertValue(
                 contractTree.path("canonicalTypes"),
-                new com.fasterxml.jackson.core.type.TypeReference<>() { });
+                new tools.jackson.core.type.TypeReference<>() { });
             org.pipelineframework.type.CanonicalTypeCatalogue catalogue =
                 org.pipelineframework.type.CanonicalTypeCatalogue.fromCanonicalTypes(typesMap);
-            String inFp = contractTree.path("canonicalTypes").path("LedgerEntry").path("definitionFingerprint").asText();
-            String outFp = contractTree.path("canonicalTypes").path("EnrichedEntry").path("definitionFingerprint").asText();
+            String inFp = contractTree.path("canonicalTypes").path("LedgerEntry").path("definitionFingerprint").asString();
+            String outFp = contractTree.path("canonicalTypes").path("EnrichedEntry").path("definitionFingerprint").asString();
             org.pipelineframework.orchestrator.CanonicalFunctionHostManyToManyStep duplexStep =
                 new org.pipelineframework.orchestrator.CanonicalFunctionHostManyToManyStep(
                     new org.pipelineframework.orchestrator.CanonicalFunctionHostManyToManyStep.Spec(
@@ -852,8 +853,8 @@ class PolyglotCliEndToEndTest {
             assertEquals(2, streamedOut.size());
             JsonNode out1 = JSON.readTree(streamedOut.get(0).payload());
             JsonNode out2 = JSON.readTree(streamedOut.get(1).payload());
-            assertEquals("101.750000000000000001", out1.path("adjustedAmount").asText());
-            assertEquals("202.000000000000000002", out2.path("adjustedAmount").asText());
+            assertEquals("101.750000000000000001", out1.path("adjustedAmount").asString());
+            assertEquals("202.000000000000000002", out2.path("adjustedAmount").asString());
         } finally {
             nodeProc.destroy();
             if (!nodeProc.waitFor(5, TimeUnit.SECONDS)) {

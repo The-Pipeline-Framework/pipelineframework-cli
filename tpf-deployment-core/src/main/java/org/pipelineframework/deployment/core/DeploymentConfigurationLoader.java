@@ -1,14 +1,14 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.dataformat.yaml.YAMLFactory;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +21,8 @@ import org.pipelineframework.deployment.release.ResolverProfile;
 
 /** Strict YAML loader for build-tool-neutral deployment environments. */
 public final class DeploymentConfigurationLoader {
-    private static final ObjectMapper YAML = new ObjectMapper(
-        YAMLFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build());
+    private static final ObjectMapper YAML = YAMLMapper.builder(
+        YAMLFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build()).build();
 
     public DeploymentConfiguration load(Path source) throws IOException {
         JsonNode parsed = YAML.readTree(source.toFile());
@@ -42,7 +42,7 @@ public final class DeploymentConfigurationLoader {
 
     private static Map<String, ResolverProfile> profiles(ObjectNode node) {
         Map<String, ResolverProfile> result = new LinkedHashMap<>();
-        node.fields().forEachRemaining(entry -> {
+        node.properties().forEach(entry -> {
             ObjectNode profile = object(entry.getValue(), "resolver profile " + entry.getKey());
             rejectUnknown(profile, Set.of("file", "maven", "oci"), "resolver profile " + entry.getKey());
             boolean file = !profile.has("file") || profile.path("file").asBoolean(true);
@@ -57,10 +57,10 @@ public final class DeploymentConfigurationLoader {
 
     private static MavenResolverConfiguration maven(ObjectNode node) {
         rejectUnknown(node, Set.of("settings", "localRepository", "repositories"), "maven resolver");
-        Path settings = node.hasNonNull("settings") ? expandHome(node.path("settings").asText()) : null;
-        Path local = node.hasNonNull("localRepository") ? expandHome(node.path("localRepository").asText()) : null;
+        Path settings = node.hasNonNull("settings") ? expandHome(node.path("settings").asString()) : null;
+        Path local = node.hasNonNull("localRepository") ? expandHome(node.path("localRepository").asString()) : null;
         List<URI> repositories = node.has("repositories")
-            ? iterable(node.path("repositories")).stream().map(value -> URI.create(value.asText())).toList()
+            ? iterable(node.path("repositories")).stream().map(value -> URI.create(value.asString())).toList()
             : List.of();
         return new MavenResolverConfiguration(settings, local, repositories);
     }
@@ -71,26 +71,26 @@ public final class DeploymentConfigurationLoader {
         String source = "";
         if (node.has("credentials")) {
             JsonNode configured = node.path("credentials");
-            if (configured.isTextual()) {
+            if (configured.isString()) {
                 source = text(configured, "oci credentials");
                 if (!source.equals("docker-config")) {
                     throw new IllegalArgumentException("OCI credentials must be docker-config or a registry map");
                 }
             } else {
                 ObjectNode values = object(configured, "oci credentials");
-                values.fields().forEachRemaining(entry ->
-                    credentials.put(entry.getKey(), new CredentialReference(entry.getValue().asText())));
+                values.properties().forEach(entry ->
+                    credentials.put(entry.getKey(), new CredentialReference(entry.getValue().asString())));
             }
         }
         Set<String> insecure = node.has("insecureRegistries")
-            ? iterable(node.path("insecureRegistries")).stream().map(JsonNode::asText).collect(java.util.stream.Collectors.toSet())
+            ? iterable(node.path("insecureRegistries")).stream().map(JsonNode::asString).collect(java.util.stream.Collectors.toSet())
             : Set.of();
         return new OciResolverConfiguration(source, credentials, insecure);
     }
 
     private static Map<String, EnvironmentConfiguration> environments(ObjectNode node) {
         Map<String, EnvironmentConfiguration> result = new LinkedHashMap<>();
-        node.fields().forEachRemaining(entry -> {
+        node.properties().forEach(entry -> {
             ObjectNode environment = object(entry.getValue(), "environment " + entry.getKey());
             rejectUnknown(environment, Set.of("resolverProfile", "target"), "environment " + entry.getKey());
             ObjectNode target = object(required(environment, "target"), "target");
@@ -116,8 +116,8 @@ public final class DeploymentConfigurationLoader {
     }
 
     private static String text(JsonNode node, String name) {
-        if (!node.isTextual() || node.asText().isBlank()) throw new IllegalArgumentException(name + " must be text");
-        return node.asText().trim();
+        if (!node.isString() || node.asString().isBlank()) throw new IllegalArgumentException(name + " must be text");
+        return node.asString().trim();
     }
 
     private static ObjectNode object(JsonNode node, String name) {
@@ -131,9 +131,7 @@ public final class DeploymentConfigurationLoader {
     }
 
     private static void rejectUnknown(ObjectNode node, Set<String> allowed, String name) {
-        Iterator<String> fields = node.fieldNames();
-        while (fields.hasNext()) {
-            String field = fields.next();
+        for (String field : node.propertyNames()) {
             if (!allowed.contains(field)) throw new IllegalArgumentException("Unknown " + name + " key " + field);
         }
     }

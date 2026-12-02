@@ -20,10 +20,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,9 +43,10 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class Tier1McpAndObjectIngestConnectorTest {
 
-    private static final ObjectMapper JSON = PipelineJson.mapper().copy()
+    private static final ObjectMapper JSON = PipelineJson.rebuild()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-        .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+        .enable(tools.jackson.core.StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
+        .build();
     private static final String SHARED_SECRET = "tpf-tier1-shared-secret";
     private static final String MCP_BEARER_SECRET = "host-only-mcp-secret-token-98765";
     private static final String MCP_SESSION_ID = "mcp-sess-tier1-42";
@@ -72,7 +73,7 @@ class Tier1McpAndObjectIngestConnectorTest {
             String reqBody = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             functionRawRequest.set(reqBody);
             JsonNode envelope = JSON.readTree(reqBody);
-            String customerId = envelope.path("payload").path("content").asText().trim();
+            String customerId = envelope.path("payload").path("content").asString().trim();
             byte[] resp = JSON.writeValueAsBytes(Map.of(
                 "status", "OK",
                 "outputTypeId", "EnrichmentQuery",
@@ -102,13 +103,13 @@ class Tier1McpAndObjectIngestConnectorTest {
             mcpAuthHeader.set(auth == null ? "" : auth);
             mcpAcceptHeader.set(accept == null ? "" : accept);
             JsonNode rpc = JSON.readTree(ex.getRequestBody().readAllBytes());
-            String method = rpc.path("method").asText();
+            String method = rpc.path("method").asString();
 
             if ("initialize".equals(method)) {
                 mcpInitCalls.incrementAndGet();
                 byte[] resp = JSON.writeValueAsBytes(Map.of(
                     "jsonrpc", "2.0",
-                    "id", rpc.path("id").asText(),
+                    "id", rpc.path("id").asString(),
                     "result", Map.of(
                         "protocolVersion", DevMcpConnector.MCP_PROTOCOL_VERSION,
                         "capabilities", Map.of("tools", Map.of()),
@@ -140,11 +141,11 @@ class Tier1McpAndObjectIngestConnectorTest {
             mcpToolProtocolHeader.set(
                 Optional.ofNullable(ex.getRequestHeaders().getFirst(DevMcpConnector.PROTOCOL_VERSION_HEADER)).orElse(""));
             JsonNode params = rpc.path("params");
-            mcpToolName.set(params.path("name").asText());
-            String customerId = params.path("arguments").path("customerId").asText();
+            mcpToolName.set(params.path("name").asString());
+            String customerId = params.path("arguments").path("customerId").asString();
 
             if (mcpReturnOversized.get()) {
-                byte[] huge = ("{\"jsonrpc\":\"2.0\",\"id\":\"" + rpc.path("id").asText()
+                byte[] huge = ("{\"jsonrpc\":\"2.0\",\"id\":\"" + rpc.path("id").asString()
                     + "\",\"result\":{\"isError\":false,\"structuredContent\":{\"blob\":\""
                     + "x".repeat(4096) + "\"}}}").getBytes(StandardCharsets.UTF_8);
                 ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -157,7 +158,7 @@ class Tier1McpAndObjectIngestConnectorTest {
 
             String rpcPayload = JSON.writeValueAsString(Map.of(
                 "jsonrpc", "2.0",
-                "id", rpc.path("id").asText(),
+                "id", rpc.path("id").asString(),
                 "result", Map.of(
                     "isError", false,
                     "structuredContent", Map.of(
@@ -312,13 +313,13 @@ class Tier1McpAndObjectIngestConnectorTest {
 
                 JsonNode run1 = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-run-1","payload":{"objectKey":"cust-42.txt"}}""");
-                assertEquals("SUCCEEDED", run1.path("status").asText(), run1.toString());
-                firstExecutionId = run1.path("executionId").asText();
+                assertEquals("SUCCEEDED", run1.path("status").asString(), run1.toString());
+                firstExecutionId = run1.path("executionId").asString();
                 String expectedContent = "{\"customerId\":\"cust-42\",\"tier\":\"enterprise\"}";
-                assertEquals("enriched/cust-42.json", run1.path("result").path("objectKey").asText());
+                assertEquals("enriched/cust-42.json", run1.path("result").path("objectKey").asString());
                 assertEquals(expectedContent.getBytes(StandardCharsets.UTF_8).length,
                     run1.path("result").path("sizeBytes").asLong());
-                assertFalse(run1.path("result").path("sha256").asText().isBlank());
+                assertFalse(run1.path("result").path("sha256").asString().isBlank());
 
                 // MCP 2025-06-18 lifecycle + headers verified
                 assertEquals(1, mcpInitCalls.get());
@@ -347,8 +348,8 @@ class Tier1McpAndObjectIngestConnectorTest {
                 mcpReturnSse.set(true);
                 JsonNode sseRun = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-sse-1","payload":{"objectKey":"cust-sse.txt"}}""");
-                assertEquals("SUCCEEDED", sseRun.path("status").asText(), sseRun.toString());
-                assertEquals("enriched/cust-sse.json", sseRun.path("result").path("objectKey").asText());
+                assertEquals("SUCCEEDED", sseRun.path("status").asString(), sseRun.toString());
+                assertEquals("enriched/cust-sse.json", sseRun.path("result").path("objectKey").asString());
                 assertEquals(1, mcpInitCalls.get(), "Initialized MCP session must be reused within binding");
                 assertEquals(2, mcpToolCalls.get());
                 mcpReturnSse.set(false);
@@ -358,14 +359,14 @@ class Tier1McpAndObjectIngestConnectorTest {
                 mcpReturnOversized.set(true);
                 JsonNode hugeRun = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-huge-1","payload":{"objectKey":"cust-huge.txt"}}""");
-                assertEquals("FAILED", hugeRun.path("status").asText(), hugeRun.toString());
+                assertEquals("FAILED", hugeRun.path("status").asString(), hugeRun.toString());
                 mcpReturnOversized.set(false);
 
                 // Path-traversal attempt targeting an EXISTING external sentinel file fails without calling foreign function
                 int fnCallsBeforeEscape = functionCalls.get();
                 JsonNode escapeRun = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-escape-1","payload":{"objectKey":"../outside-secret.txt"}}""");
-                assertEquals("FAILED", escapeRun.path("status").asText(), escapeRun.toString());
+                assertEquals("FAILED", escapeRun.path("status").asString(), escapeRun.toString());
                 assertEquals(fnCallsBeforeEscape, functionCalls.get(),
                     "Path traversal rejection must prevent reading external sentinel or invoking downstream function");
 
@@ -374,7 +375,7 @@ class Tier1McpAndObjectIngestConnectorTest {
                 int mcpCallsBeforeInvalid = mcpToolCalls.get();
                 JsonNode invalidMcpRun = postJson(client, devUri1.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-invalid-mcp-1","payload":{"objectKey":"short.txt"}}""");
-                assertEquals("FAILED", invalidMcpRun.path("status").asText(), invalidMcpRun.toString());
+                assertEquals("FAILED", invalidMcpRun.path("status").asString(), invalidMcpRun.toString());
                 assertEquals(mcpCallsBeforeInvalid, mcpToolCalls.get(),
                     "McpJsonSchema must reject invalid arguments before sending HTTP request");
             }
@@ -393,8 +394,8 @@ class Tier1McpAndObjectIngestConnectorTest {
 
                 JsonNode replayed = postJson(client, devUri2.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"tier1-run-1","payload":{"objectKey":"cust-42.txt"}}""");
-                assertEquals(firstExecutionId, replayed.path("executionId").asText());
-                assertEquals("SUCCEEDED", replayed.path("status").asText());
+                assertEquals(firstExecutionId, replayed.path("executionId").asString());
+                assertEquals("SUCCEEDED", replayed.path("status").asString());
                 assertEquals(mcpCallsBeforeReplay, mcpToolCalls.get(), "Replayed execution must not re-invoke MCP server");
                 assertEquals(replaySentinel, Files.readString(published, StandardCharsets.UTF_8),
                     "Replayed execution must not overwrite published outbox object");
