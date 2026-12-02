@@ -635,7 +635,7 @@ class PolyglotCliEndToEndTest {
 
                 JsonNode run = postJson(client, devUri.resolve("/runs"), """
                     {"tenantId":"t1","executionKey":"replay-1","payload":{"customerId":"cust-7"}}""");
-                assertEquals("SUCCEEDED", run.path("status").asText(), run.toString());
+                assertEquals("SUCCEEDED", run.path("status").asString(), run.toString());
             }
 
             List<Path> replayFiles;
@@ -645,18 +645,18 @@ class PolyglotCliEndToEndTest {
             assertEquals(1, replayFiles.size(), "Expected exactly one native replay dataset for one root execution");
 
             JsonNode doc = JSON.readTree(Files.readString(replayFiles.getFirst()));
-            assertEquals("ReplayProofFlow", doc.path("pipeline").asText());
-            assertEquals("completed", doc.path("status").asText());
+            assertEquals("ReplayProofFlow", doc.path("pipeline").asString());
+            assertEquals("completed", doc.path("status").asString());
             assertEquals(2, doc.path("topology").path("steps").size());
             assertEquals(1, doc.path("topology").path("transitions").size());
 
             List<String> startedSteps = new java.util.ArrayList<>();
             List<String> emittedTransitions = new java.util.ArrayList<>();
             for (JsonNode event : doc.path("events")) {
-                if ("start".equals(event.path("event").asText())) {
-                    startedSteps.add(event.path("step").asText());
-                } else if ("emit".equals(event.path("event").asText())) {
-                    emittedTransitions.add(event.path("from").asText() + "->" + event.path("to").asText("null"));
+                if ("start".equals(event.path("event").asString())) {
+                    startedSteps.add(event.path("step").asString());
+                } else if ("emit".equals(event.path("event").asString())) {
+                    emittedTransitions.add(event.path("from").asString() + "->" + event.path("to").asString("null"));
                 }
             }
             assertEquals(List.of("Lookup Customer", "Charge Customer"), startedSteps);
