@@ -1,6 +1,6 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -17,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class OAuthCredentialsTest {
     @TempDir Path temporary;
     @org.junit.jupiter.api.BeforeEach void realTemporaryRoot() throws Exception { temporary = temporary.toRealPath(); }
-    private final ObjectMapper json = new ObjectMapper();
-    private com.fasterxml.jackson.databind.JsonNode tokens(String access, String refresh, long ttl) throws Exception {
+    private final ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().build();
+    private tools.jackson.databind.JsonNode tokens(String access, String refresh, long ttl) throws Exception {
         return json.readTree(json.writeValueAsBytes(Map.of("access_token",access,"refresh_token",refresh,"expires_in",ttl,"token_type","Bearer")));
     }
     @Test void storesOnlyInOwnerOnlyMountedDirectoryAndLogsOut() throws Exception {

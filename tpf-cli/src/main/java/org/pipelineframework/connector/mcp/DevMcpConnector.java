@@ -24,8 +24,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.pipelineframework.connector.CommandCapabilities;
 import org.pipelineframework.connector.CommandConfirmation;
 import org.pipelineframework.connector.CommandDispatchIdentity;
@@ -243,7 +243,7 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                 if (initRoot.hasNonNull("error")) {
                     return new InitOutcome(Optional.empty(), Optional.of(rpcErrorOutcome(initRoot.get("error"))));
                 }
-                String negotiatedVersion = initRoot.path("result").path("protocolVersion").asText("").trim();
+                String negotiatedVersion = initRoot.path("result").path("protocolVersion").asString("").trim();
                 if (negotiatedVersion.isEmpty()) {
                     negotiatedVersion = MCP_PROTOCOL_VERSION;
                 }
@@ -295,7 +295,7 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
             } else {
                 catalogue.validateAndCanonicalize(spec.inputType(), JSON.writeValueAsString(inputNode));
             }
-        } catch (RuntimeException | IOException invalid) {
+        } catch (RuntimeException invalid) {
             return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
                 "mcp-invalid-arguments", "Invalid MCP tool arguments: " + invalid.getMessage());
         }
@@ -415,11 +415,11 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
     }
 
     private static ToolCallOutcome rpcErrorOutcome(JsonNode err) {
-        String rawCode = err.path("code").asText("error").toLowerCase(Locale.ROOT)
+        String rawCode = err.path("code").asString("error").toLowerCase(Locale.ROOT)
             .replaceAll("[^a-z0-9-]", "");
         return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
             "mcp-rpc-" + (rawCode.isEmpty() ? "error" : rawCode),
-            err.path("message").asText("MCP JSON-RPC error"));
+            err.path("message").asString("MCP JSON-RPC error"));
     }
 
     private static JsonNode decodeRpcResponse(HttpResponse<byte[]> resp, String expectedRequestId) throws IOException {
@@ -449,7 +449,7 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                     JsonNode candidate = JSON.readTree(payload);
                     if (candidate != null && candidate.isObject()
                         && (candidate.has("result") || candidate.has("error"))) {
-                        if (expectedRequestId.equals(candidate.path("id").asText(""))) {
+                        if (expectedRequestId.equals(candidate.path("id").asString(""))) {
                             return candidate;
                         }
                         if (fallbackResponse == null && !candidate.has("method")) {

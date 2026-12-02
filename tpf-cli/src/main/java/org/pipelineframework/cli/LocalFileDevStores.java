@@ -24,13 +24,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import io.smallrye.mutiny.Uni;
 import org.pipelineframework.awaitable.AwaitCompletionAdmission;
 import org.pipelineframework.awaitable.AwaitCompletionCommand;
@@ -75,9 +75,10 @@ import org.pipelineframework.query.FileQueryCaptureStore;
  */
 public final class LocalFileDevStores implements AutoCloseable {
 
-    private static final ObjectMapper JSON = PipelineJson.mapper().copy()
+    private static final ObjectMapper JSON = PipelineJson.rebuild()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-        .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+        .enable(tools.jackson.core.StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
+        .build();
     private static final Set<Path> ACTIVE_LOCKED_DIRS = ConcurrentHashMap.newKeySet();
 
     private final Path lockedDir;
@@ -195,9 +196,9 @@ public final class LocalFileDevStores implements AutoCloseable {
             return Optional.empty();
         }
         SerializedTransitionPayload wire = new SerializedTransitionPayload(
-            node.path("typeId").asText(),
-            node.path("encoding").asText(),
-            node.path("payload").asText());
+            node.path("typeId").asString(),
+            node.path("encoding").asString(),
+            node.path("payload").asString());
         return Optional.of(node.path("wrapped").asBoolean(false) ? wire : codec.decode(wire));
     }
 
@@ -206,7 +207,7 @@ public final class LocalFileDevStores implements AutoCloseable {
         if (value == null || value.isNull()) {
             return Optional.empty();
         }
-        String text = value.asText();
+        String text = value.asString();
         return text.isBlank() ? Optional.empty() : Optional.of(text);
     }
 
@@ -351,7 +352,7 @@ public final class LocalFileDevStores implements AutoCloseable {
             file.readIfPresent().ifPresent(root -> {
                 for (JsonNode n : root.path("intents")) {
                     if (n.isObject() && n.hasNonNull("key")) {
-                        entries.put(n.get("key").asText(), (ObjectNode) n);
+                        entries.put(n.get("key").asString(), (ObjectNode) n);
                     }
                 }
             });
@@ -701,14 +702,14 @@ public final class LocalFileDevStores implements AutoCloseable {
             file.readIfPresent().ifPresent(root -> {
                 for (JsonNode n : root.path("executions")) {
                     ExecutionRecord<Object, Object> r = new ExecutionRecord<>(
-                        n.path("tenantId").asText(),
-                        n.path("executionId").asText(),
-                        n.path("executionKey").asText(),
-                        n.path("pipelineId").asText(),
-                        n.path("contractVersion").asText(),
-                        n.path("releaseVersion").asText(),
-                        ExecutionResultShape.valueOf(n.path("resultShape").asText("SINGLE")),
-                        ExecutionStatus.valueOf(n.path("status").asText()),
+                        n.path("tenantId").asString(),
+                        n.path("executionId").asString(),
+                        n.path("executionKey").asString(),
+                        n.path("pipelineId").asString(),
+                        n.path("contractVersion").asString(),
+                        n.path("releaseVersion").asString(),
+                        ExecutionResultShape.valueOf(n.path("resultShape").asString("SINGLE")),
+                        ExecutionStatus.valueOf(n.path("status").asString()),
                         n.path("version").asLong(),
                         n.path("currentStepIndex").asInt(),
                         n.path("attempt").asInt(),
@@ -923,16 +924,16 @@ public final class LocalFileDevStores implements AutoCloseable {
             file.readIfPresent().ifPresent(root -> {
                 for (JsonNode n : root.path("units")) {
                     Set<String> keys = new HashSet<>();
-                    n.path("completedItemKeys").forEach(k -> keys.add(k.asText()));
+                    n.path("completedItemKeys").forEach(k -> keys.add(k.asString()));
                     AwaitUnitRecord u = new AwaitUnitRecord(
-                        n.path("tenantId").asText(),
-                        n.path("unitId").asText(),
-                        n.path("executionId").asText(),
-                        n.path("stepId").asText(),
+                        n.path("tenantId").asString(),
+                        n.path("unitId").asString(),
+                        n.path("executionId").asString(),
+                        n.path("stepId").asString(),
                         n.path("stepIndex").asInt(),
-                        n.path("cardinality").asText(),
+                        n.path("cardinality").asString(),
                         n.path("version").asLong(),
-                        AwaitUnitStatus.valueOf(n.path("status").asText()),
+                        AwaitUnitStatus.valueOf(n.path("status").asString()),
                         optString(n, "primaryInteractionId").orElse(null),
                         n.hasNonNull("expectedItemCount") ? n.get("expectedItemCount").asInt() : null,
                         n.path("completedItemCount").asInt(),
@@ -1281,17 +1282,17 @@ public final class LocalFileDevStores implements AutoCloseable {
                         metadata = Map.copyOf(JSON.convertValue(metaNode, new TypeReference<Map<String, Object>>() { }));
                     }
                     AwaitInteractionRecord i = new AwaitInteractionRecord(
-                        n.path("tenantId").asText(),
-                        n.path("executionId").asText(),
-                        n.path("stepId").asText(),
+                        n.path("tenantId").asString(),
+                        n.path("executionId").asString(),
+                        n.path("stepId").asString(),
                         n.path("stepIndex").asInt(),
-                        n.path("outputType").asText(),
-                        n.path("interactionId").asText(),
+                        n.path("outputType").asString(),
+                        n.path("interactionId").asString(),
                         optString(n, "correlationId").orElse(null),
                         optString(n, "causationId").orElse(null),
                         optString(n, "idempotencyKey").orElse(null),
                         n.path("version").asLong(),
-                        AwaitInteractionStatus.valueOf(n.path("status").asText()),
+                        AwaitInteractionStatus.valueOf(n.path("status").asString()),
                         decodePayload(codec, n.get("requestPayload")).orElse(null),
                         decodePayload(codec, n.get("responsePayload")).orElse(null),
                         optString(n, "unitId").orElse(null),

@@ -1,7 +1,7 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
@@ -14,7 +14,7 @@ import org.pipelineframework.deployment.release.Credential;
 
 /** Refresh credentials live only here; atomic rotation is serialized across threads/processes. */
 public final class UserCredentialDirectory {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final Path directory;
     public UserCredentialDirectory(Path directory) { this.directory = directory.toAbsolutePath().normalize(); }
     public static Path configured(Map<String,String> environment) {
@@ -58,7 +58,7 @@ public final class UserCredentialDirectory {
         Path temporary = null;
         try {
             long ttl = tokens.path("expires_in").asLong(0);
-            if (ttl <= 0 || !"Bearer".equalsIgnoreCase(tokens.path("token_type").asText())) throw new OAuthClient.OAuthFailure("invalid_response");
+            if (ttl <= 0 || !"Bearer".equalsIgnoreCase(tokens.path("token_type").asString())) throw new OAuthClient.OAuthFailure("invalid_response");
             var value = JSON.createObjectNode();
             value.put("issuer", issuer.toString()); value.put("clientId", clientId);
             value.put("accessToken", OAuthClient.text(tokens, "access_token"));

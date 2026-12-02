@@ -1,6 +1,6 @@
 package org.pipelineframework.cli;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +18,7 @@ final class CliSupport {
     static final int AUTH_FAILURE = 5;
     static final int DEPLOYMENT_FAILURE = 6;
     static final int RUNTIME_FAILURE = 7;
-    static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+    static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
 
     private CliSupport() {}
 

@@ -1,7 +1,7 @@
 package org.pipelineframework.deployment.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.*;
@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 
 /** Public OAuth client. No Cloud domain policy, management key or embedded secret. */
 public final class OAuthClient {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final URI issuer;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -37,7 +37,7 @@ public final class OAuthClient {
             if (response.body().length() > 65536) throw new IllegalStateException("OAuth response is invalid");
             JsonNode result = JSON.readTree(response.body());
             if (response.statusCode() >= 200 && response.statusCode() < 300 && result != null && result.isObject()) return result;
-            String code = result == null ? "" : result.path("error").asText();
+            String code = result == null ? "" : result.path("error").asString();
             // Only known protocol codes cross the boundary; never echo error_description/body.
             if (java.util.Set.of("authorization_pending", "slow_down", "access_denied", "expired_token", "invalid_grant").contains(code))
                 throw new OAuthFailure(code);
@@ -49,8 +49,8 @@ public final class OAuthClient {
     }
     private static String encode(String text) { return URLEncoder.encode(text, StandardCharsets.UTF_8); }
     public static String text(JsonNode node, String name) {
-        if (!node.path(name).isTextual() || node.path(name).asText().isBlank()) throw new OAuthFailure("invalid_response");
-        return node.path(name).asText();
+        if (!node.path(name).isString() || node.path(name).asString().isBlank()) throw new OAuthFailure("invalid_response");
+        return node.path(name).asString();
     }
     public static final class OAuthFailure extends RuntimeException {
         public final String code;

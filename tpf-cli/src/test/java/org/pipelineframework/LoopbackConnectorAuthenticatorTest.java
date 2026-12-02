@@ -17,8 +17,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -58,7 +58,7 @@ class LoopbackConnectorAuthenticatorTest {
             String expectedReqSig = TransitionWorkerSignature.sign(
                 SECRET, "POST", LoopbackConnectorAuthenticator.CHALLENGE_PATH, ts, nonce, body);
             assertEquals(expectedReqSig, sig);
-            String challenge = JSON.readTree(body).path("challenge").asText();
+            String challenge = JSON.readTree(body).path("challenge").asString();
             String proof = LoopbackConnectorAuthenticator.computeExpectedProof(SECRET, challenge);
             respond(exchange, 200, "{\"status\":\"OK\",\"challenge\":\"" + challenge + "\",\"proof\":\"" + proof + "\"}");
         });
@@ -78,7 +78,7 @@ class LoopbackConnectorAuthenticatorTest {
     void rejectsWrongProofWrongChallengeAndMissingEndpoint() throws Exception {
         HttpServer wrongProof = startServer(exchange -> {
             byte[] body = exchange.getRequestBody().readAllBytes();
-            String challenge = JSON.readTree(body).path("challenge").asText();
+            String challenge = JSON.readTree(body).path("challenge").asString();
             String bogus = LoopbackConnectorAuthenticator.computeExpectedProof("wrong-secret", challenge);
             respond(exchange, 200, "{\"status\":\"OK\",\"challenge\":\"" + challenge + "\",\"proof\":\"" + bogus + "\"}");
         });

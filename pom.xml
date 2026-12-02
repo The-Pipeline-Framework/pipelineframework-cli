@@ -46,7 +46,7 @@
         <tpf.runtime.version>26.12.1-SNAPSHOT</tpf.runtime.version>
         <tpf.compiler.version>26.12.2-SNAPSHOT</tpf.compiler.version>
         <tpf.connectors.version>26.12.1-SNAPSHOT</tpf.connectors.version>
-        <jackson.version>2.22.2</jackson.version>
+        <jackson.version>3.1.8</jackson.version>
         <picocli.version>4.7.7</picocli.version>
         <junit.version>5.13.4</junit.version>
     </properties>
@@ -63,7 +63,7 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>com.fasterxml.jackson</groupId>
+                <groupId>tools.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
                 <version>${jackson.version}</version>
                 <type>pom</type>

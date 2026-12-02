@@ -10,9 +10,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BooleanSupplier;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.pipelineframework.cli.LocalFileDevStores;
 import org.pipelineframework.config.pipeline.PipelineJson;
 
@@ -100,21 +100,21 @@ public final class FileQueryCaptureStore implements QueryCaptureStore {
         if (root.isEmpty() || !root.orElseThrow().isObject()) {
             return;
         }
-        root.orElseThrow().fields().forEachRemaining(entry -> {
+        root.orElseThrow().properties().forEach(entry -> {
             JsonNode n = entry.getValue();
             QueryCaptureRecord record = new QueryCaptureRecord(
-                n.path("tenantId").asText(),
-                n.path("executionId").asText(),
+                n.path("tenantId").asString(),
+                n.path("executionId").asString(),
                 n.path("stepIndex").asInt(),
-                n.path("queryId").asText(),
-                n.path("queryVersion").asText(),
-                n.path("captureKey").asText(),
-                n.path("inputJson").asText(),
-                n.path("outputJson").isNull() || n.path("outputJson").isMissingNode() ? null : n.path("outputJson").asText(),
-                n.path("outputType").asText(),
+                n.path("queryId").asString(),
+                n.path("queryVersion").asString(),
+                n.path("captureKey").asString(),
+                n.path("inputJson").asString(),
+                n.path("outputJson").isNull() || n.path("outputJson").isMissingNode() ? null : n.path("outputJson").asString(),
+                n.path("outputType").asString(),
                 Instant.ofEpochMilli(n.path("capturedAtEpochMs").asLong()),
-                QueryCaptureStatus.valueOf(n.path("status").asText("FOUND")),
-                n.path("outcomeCode").isNull() || n.path("outcomeCode").isMissingNode() ? null : n.path("outcomeCode").asText());
+                QueryCaptureStatus.valueOf(n.path("status").asString("FOUND")),
+                n.path("outcomeCode").isNull() || n.path("outcomeCode").isMissingNode() ? null : n.path("outcomeCode").asString());
             records.put(entry.getKey(), record);
         });
     }
