@@ -328,7 +328,8 @@ final class CloudTarget implements DeploymentTarget {
     }
 
     static String requiredText(JsonNode node, String field) throws DeploymentException {
-        String value = node.path(field).asString();
+        JsonNode child = node.path(field);
+        String value = child.isString() ? child.asString("") : "";
         if (value.isBlank()) {
             throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Cloud response is missing " + field);
         }
