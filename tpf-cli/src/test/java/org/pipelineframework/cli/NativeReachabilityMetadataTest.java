@@ -62,6 +62,11 @@ class NativeReachabilityMetadataTest {
             "org.pipelineframework.connector.mcp.DevMcpConnector$OperationConfig",
             "org.pipelineframework.connector.objectingest.DevObjectIngestConnector$Config",
             "org.pipelineframework.connector.objectingest.DevObjectIngestConnector$OperationConfig",
+            "org.pipelineframework.connector.llm.DevLlmQueryConnector$Config",
+            "org.pipelineframework.connector.embedding.DevEmbeddingQueryConnector$Config",
+            "org.pipelineframework.connector.graphql.DevGraphQlConnector$Config",
+            "org.pipelineframework.connector.graphql.DevGraphQlConnector$OperationConfig",
+            "org.pipelineframework.connector.gmail.DevGmailQueryConnector$Config",
             "org.pipelineframework.orchestrator.TypedDurablePayload",
             "org.pipelineframework.orchestrator.SerializedTransitionPayload",
             "org.pipelineframework.orchestrator.ExecutionInputSnapshot"

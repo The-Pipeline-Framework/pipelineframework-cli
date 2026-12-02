@@ -84,11 +84,15 @@ import org.pipelineframework.connector.ConnectorProviderLease;
 import org.pipelineframework.connector.ConnectorRegistry;
 import org.pipelineframework.connector.ConnectorRuntimeContext;
 import org.pipelineframework.connector.ResolvedConnection;
+import org.pipelineframework.connector.embedding.DevEmbeddingQueryConnector;
+import org.pipelineframework.connector.gmail.DevGmailQueryConnector;
+import org.pipelineframework.connector.graphql.DevGraphQlConnector;
 import org.pipelineframework.connector.http.DevHttpConnectorFactory;
 import org.pipelineframework.connector.http.HttpAuthorizationMaterial;
 import org.pipelineframework.connector.http.HttpAuthorizationProvider;
 import org.pipelineframework.connector.http.HttpClientConnection;
 import org.pipelineframework.connector.http.HttpConnector;
+import org.pipelineframework.connector.llm.DevLlmQueryConnector;
 import org.pipelineframework.connector.mcp.DevMcpConnector;
 import org.pipelineframework.connector.mcp.McpJsonSchema;
 import org.pipelineframework.connector.objectingest.DevObjectIngestConnector;
@@ -456,6 +460,18 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         List<DevObjectIngestConnector.OperationSpec> objectOps = new ArrayList<>();
         Map<String, ObjectBindingSpec> objectBindings = new LinkedHashMap<>();
 
+        List<DevLlmQueryConnector.OperationSpec> llmOps = new ArrayList<>();
+        Map<String, LlmBindingSpec> llmBindings = new LinkedHashMap<>();
+
+        List<DevEmbeddingQueryConnector.OperationSpec> embeddingOps = new ArrayList<>();
+        Map<String, EmbeddingBindingSpec> embeddingBindings = new LinkedHashMap<>();
+
+        List<DevGraphQlConnector.OperationSpec> graphqlOps = new ArrayList<>();
+        Map<String, GraphQlBindingSpec> graphqlBindings = new LinkedHashMap<>();
+
+        List<DevGmailQueryConnector.OperationSpec> gmailOps = new ArrayList<>();
+        Map<String, GmailBindingSpec> gmailBindings = new LinkedHashMap<>();
+
         for (PipelineTemplateStep step : template.steps()) {
             PipelineYamlStep ys = yamlByToken.get(normalizeToken(step.name()));
             if (ys == null || ys.operationSelection().isEmpty()) {
@@ -508,11 +524,44 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                     : ConnectorOperationKind.COMMAND;
                 objectOps.add(new DevObjectIngestConnector.OperationSpec(
                     sel.operation(), opKind, major, step.inputTypeName(), step.outputTypeName()));
+            } else if (isLlmQueryProvider(provider)) {
+                if (!"query".equals(kind)) {
+                    throw new IllegalArgumentException("llm.query only supports kind: query (step '" + step.name() + "')");
+                }
+                llmBindings.computeIfAbsent(sel.using(),
+                    name -> parseLlmBindingSpec(name, cfg, connectorSecrets));
+                llmOps.add(parseLlmOperationSpec(
+                    toKebabCase(step.name()), sel.operation(), major, step.inputTypeName(), step.outputTypeName(), cfg));
+            } else if (isEmbeddingQueryProvider(provider)) {
+                if (!"query".equals(kind)) {
+                    throw new IllegalArgumentException("embedding.query only supports kind: query (step '" + step.name() + "')");
+                }
+                embeddingBindings.computeIfAbsent(sel.using(),
+                    name -> parseEmbeddingBindingSpec(name, provider, cfg, connectorSecrets));
+                embeddingOps.add(parseEmbeddingOperationSpec(
+                    toKebabCase(step.name()), sel.operation(), major, step.inputTypeName(), step.outputTypeName(), cfg));
+            } else if (isGraphQlProvider(provider)) {
+                graphqlBindings.computeIfAbsent(sel.using(),
+                    name -> parseGraphQlBindingSpec(name, cfg, connectorSecrets));
+                ConnectorOperationKind opKind = "query".equals(kind)
+                    ? ConnectorOperationKind.QUERY
+                    : ConnectorOperationKind.COMMAND;
+                graphqlOps.add(parseGraphQlOperationSpec(
+                    toKebabCase(step.name()), sel.operation(), opKind, major, step.inputTypeName(), step.outputTypeName(), cfg));
+            } else if (isGmailQueryProvider(provider)) {
+                if (!"query".equals(kind)) {
+                    throw new IllegalArgumentException("google.gmail only supports kind: query (step '" + step.name() + "')");
+                }
+                gmailBindings.computeIfAbsent(sel.using(),
+                    name -> parseGmailBindingSpec(name, cfg, connectorSecrets));
+                gmailOps.add(parseGmailOperationSpec(
+                    toKebabCase(step.name()), sel.operation(), major, step.inputTypeName(), step.outputTypeName(), cfg));
             }
         }
 
         if (polyglotQueries.isEmpty() && polyglotCommands.isEmpty()
-            && httpOps.isEmpty() && mcpOps.isEmpty() && objectOps.isEmpty()) {
+            && httpOps.isEmpty() && mcpOps.isEmpty() && objectOps.isEmpty()
+            && llmOps.isEmpty() && embeddingOps.isEmpty() && graphqlOps.isEmpty() && gmailOps.isEmpty()) {
             return new ConnectorSupportHolder(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         }
 
@@ -542,6 +591,61 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                     || existing.maxResponseBytes() != spec.maxResponseBytes())) {
                 throw new IllegalArgumentException(
                     "Conflicting mcp.client configuration for connection '" + spec.connectionRef()
+                        + "' across bindings '" + existing.bindingName().value()
+                        + "' and '" + spec.bindingName().value() + "'");
+            }
+        }
+        Map<String, LlmBindingSpec> llmByConnection = new LinkedHashMap<>();
+        for (LlmBindingSpec spec : llmBindings.values()) {
+            LlmBindingSpec existing = llmByConnection.putIfAbsent(spec.connectionRef(), spec);
+            if (existing != null
+                && (!existing.baseUri().equals(spec.baseUri())
+                    || existing.protocol() != spec.protocol()
+                    || !existing.apiKey().equals(spec.apiKey())
+                    || !existing.defaultModel().equals(spec.defaultModel()))) {
+                throw new IllegalArgumentException(
+                    "Conflicting llm.query configuration for connection '" + spec.connectionRef()
+                        + "' across bindings '" + existing.bindingName().value()
+                        + "' and '" + spec.bindingName().value() + "'");
+            }
+        }
+        Map<String, EmbeddingBindingSpec> embeddingByConnection = new LinkedHashMap<>();
+        for (EmbeddingBindingSpec spec : embeddingBindings.values()) {
+            EmbeddingBindingSpec existing = embeddingByConnection.putIfAbsent(spec.connectionRef(), spec);
+            if (existing != null
+                && (!existing.baseUri().equals(spec.baseUri())
+                    || existing.protocol() != spec.protocol()
+                    || !existing.apiKey().equals(spec.apiKey())
+                    || !existing.defaultModel().equals(spec.defaultModel()))) {
+                throw new IllegalArgumentException(
+                    "Conflicting embedding.query configuration for connection '" + spec.connectionRef()
+                        + "' across bindings '" + existing.bindingName().value()
+                        + "' and '" + spec.bindingName().value() + "'");
+            }
+        }
+        Map<String, GraphQlBindingSpec> graphqlByConnection = new LinkedHashMap<>();
+        for (GraphQlBindingSpec spec : graphqlBindings.values()) {
+            GraphQlBindingSpec existing = graphqlByConnection.putIfAbsent(spec.connectionRef(), spec);
+            if (existing != null
+                && (!existing.endpointUri().equals(spec.endpointUri())
+                    || !existing.bearerToken().equals(spec.bearerToken())
+                    || !existing.apiKeyHeader().equals(spec.apiKeyHeader())
+                    || !existing.apiKey().equals(spec.apiKey()))) {
+                throw new IllegalArgumentException(
+                    "Conflicting graphql configuration for connection '" + spec.connectionRef()
+                        + "' across bindings '" + existing.bindingName().value()
+                        + "' and '" + spec.bindingName().value() + "'");
+            }
+        }
+        Map<String, GmailBindingSpec> gmailByConnection = new LinkedHashMap<>();
+        for (GmailBindingSpec spec : gmailBindings.values()) {
+            GmailBindingSpec existing = gmailByConnection.putIfAbsent(spec.connectionRef(), spec);
+            if (existing != null
+                && (!existing.baseUri().equals(spec.baseUri())
+                    || !existing.userId().equals(spec.userId())
+                    || !existing.bearerToken().equals(spec.bearerToken()))) {
+                throw new IllegalArgumentException(
+                    "Conflicting google.gmail configuration for connection '" + spec.connectionRef()
                         + "' across bindings '" + existing.bindingName().value()
                         + "' and '" + spec.bindingName().value() + "'");
             }
@@ -585,6 +689,50 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                     }
                     DevMcpConnector.Connection conn = new DevMcpConnector.Connection(
                         pinnedHttpClient, spec.endpointUri(), spec.bearerToken(), spec.maxResponseBytes());
+                    return CompletableFuture.completedStage(request.connectionType().cast(conn));
+                }
+                if (request.connectionType().equals(DevLlmQueryConnector.Connection.class)) {
+                    LlmBindingSpec spec = llmByConnection.get(request.reference().value());
+                    if (spec == null) {
+                        return CompletableFuture.failedStage(
+                            new ConnectionResolutionException("Unknown llm.query connection: " + request.reference().value()));
+                    }
+                    DevLlmQueryConnector.Connection conn = new DevLlmQueryConnector.Connection(
+                        pinnedHttpClient, spec.baseUri(), spec.protocol(), spec.apiKey(),
+                        spec.defaultModel(), spec.requestTimeout(), spec.maxResponseBytes(), spec.anthropicVersion());
+                    return CompletableFuture.completedStage(request.connectionType().cast(conn));
+                }
+                if (request.connectionType().equals(DevEmbeddingQueryConnector.Connection.class)) {
+                    EmbeddingBindingSpec spec = embeddingByConnection.get(request.reference().value());
+                    if (spec == null) {
+                        return CompletableFuture.failedStage(
+                            new ConnectionResolutionException("Unknown embedding.query connection: " + request.reference().value()));
+                    }
+                    DevEmbeddingQueryConnector.Connection conn = new DevEmbeddingQueryConnector.Connection(
+                        pinnedHttpClient, spec.baseUri(), spec.protocol(), spec.apiKey(),
+                        spec.defaultModel(), spec.requestTimeout(), spec.maxResponseBytes());
+                    return CompletableFuture.completedStage(request.connectionType().cast(conn));
+                }
+                if (request.connectionType().equals(DevGraphQlConnector.Connection.class)) {
+                    GraphQlBindingSpec spec = graphqlByConnection.get(request.reference().value());
+                    if (spec == null) {
+                        return CompletableFuture.failedStage(
+                            new ConnectionResolutionException("Unknown graphql connection: " + request.reference().value()));
+                    }
+                    DevGraphQlConnector.Connection conn = new DevGraphQlConnector.Connection(
+                        pinnedHttpClient, spec.endpointUri(), spec.bearerToken(), spec.apiKeyHeader(),
+                        spec.apiKey(), spec.requestTimeout(), spec.maxResponseBytes());
+                    return CompletableFuture.completedStage(request.connectionType().cast(conn));
+                }
+                if (request.connectionType().equals(DevGmailQueryConnector.Connection.class)) {
+                    GmailBindingSpec spec = gmailByConnection.get(request.reference().value());
+                    if (spec == null) {
+                        return CompletableFuture.failedStage(
+                            new ConnectionResolutionException("Unknown google.gmail connection: " + request.reference().value()));
+                    }
+                    DevGmailQueryConnector.Connection conn = new DevGmailQueryConnector.Connection(
+                        pinnedHttpClient, spec.baseUri(), spec.userId(), spec.bearerToken(),
+                        spec.requestTimeout(), spec.maxResponseBytes());
                     return CompletableFuture.completedStage(request.connectionType().cast(conn));
                 }
                 return CompletableFuture.failedStage(
@@ -654,12 +802,60 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             }
         }
 
+        if (!llmOps.isEmpty()) {
+            providers.add(new DevLlmQueryConnector(catalogue, llmOps));
+            for (LlmBindingSpec spec : llmBindings.values()) {
+                bindingDefs.add(new ConnectorBindingDefinition(
+                    spec.bindingName(),
+                    DevLlmQueryConnector.PROVIDER_ID,
+                    1,
+                    new ConnectorConfigurationDocument(Map.of("connection", spec.connectionRef()))));
+            }
+        }
+
+        if (!embeddingOps.isEmpty()) {
+            providers.add(new DevEmbeddingQueryConnector(catalogue, embeddingOps));
+            for (EmbeddingBindingSpec spec : embeddingBindings.values()) {
+                bindingDefs.add(new ConnectorBindingDefinition(
+                    spec.bindingName(),
+                    DevEmbeddingQueryConnector.PROVIDER_ID,
+                    1,
+                    new ConnectorConfigurationDocument(Map.of("connection", spec.connectionRef()))));
+            }
+        }
+
+        if (!graphqlOps.isEmpty()) {
+            providers.add(new DevGraphQlConnector(catalogue, graphqlOps));
+            for (GraphQlBindingSpec spec : graphqlBindings.values()) {
+                bindingDefs.add(new ConnectorBindingDefinition(
+                    spec.bindingName(),
+                    DevGraphQlConnector.PROVIDER_ID,
+                    1,
+                    new ConnectorConfigurationDocument(Map.of("connection", spec.connectionRef()))));
+            }
+        }
+
+        if (!gmailOps.isEmpty()) {
+            providers.add(new DevGmailQueryConnector(catalogue, gmailOps));
+            for (GmailBindingSpec spec : gmailBindings.values()) {
+                bindingDefs.add(new ConnectorBindingDefinition(
+                    spec.bindingName(),
+                    DevGmailQueryConnector.PROVIDER_ID,
+                    1,
+                    new ConnectorConfigurationDocument(Map.of("connection", spec.connectionRef()))));
+            }
+        }
+
         ConnectorBindingRegistry registry = ConnectorBindingRegistry.fromProviders(
             bindingDefs,
             providers,
             p -> {
                 ConnectorProvider<?> leased = p instanceof DevMcpConnector mcp ? mcp.copy()
                     : p instanceof DevObjectIngestConnector obj ? obj.copy()
+                    : p instanceof DevLlmQueryConnector llm ? llm.copy()
+                    : p instanceof DevEmbeddingQueryConnector emb ? emb.copy()
+                    : p instanceof DevGraphQlConnector gql ? gql.copy()
+                    : p instanceof DevGmailQueryConnector gmail ? gmail.copy()
                     : p;
                 return ConnectorProviderLease.of(leased, () -> { });
             });
@@ -711,11 +907,19 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 boolean isHttp = binding != null && "http.client".equalsIgnoreCase(binding.provider());
                 boolean isMcp = binding != null && "mcp.client".equalsIgnoreCase(binding.provider());
                 boolean isObjectIngest = binding != null && isObjectIngestProvider(binding.provider());
-                if (isPolyglot || isHttp || isMcp || isObjectIngest) {
+                boolean isLlm = binding != null && isLlmQueryProvider(binding.provider());
+                boolean isEmbedding = binding != null && isEmbeddingQueryProvider(binding.provider());
+                boolean isGraphQl = binding != null && isGraphQlProvider(binding.provider());
+                boolean isGmail = binding != null && isGmailQueryProvider(binding.provider());
+                if (isPolyglot || isHttp || isMcp || isObjectIngest || isLlm || isEmbedding || isGraphQl || isGmail) {
                     ConnectorProviderId providerId = isHttp
                         ? HttpConnector.PROVIDER_ID
                         : isMcp ? DevMcpConnector.PROVIDER_ID
                         : isObjectIngest ? DevObjectIngestConnector.PROVIDER_ID
+                        : isLlm ? DevLlmQueryConnector.PROVIDER_ID
+                        : isEmbedding ? DevEmbeddingQueryConnector.PROVIDER_ID
+                        : isGraphQl ? DevGraphQlConnector.PROVIDER_ID
+                        : isGmail ? DevGmailQueryConnector.PROVIDER_ID
                         : PolyglotConnectorProvider.PROVIDER_ID;
                     int major = sel.operationVersion();
                     if ("query".equals(kind)) {
@@ -738,7 +942,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                         Map<String, Object> cfg = binding.config() == null ? Map.of() : binding.config();
                         boolean reconcile = isPolyglot
                             && Boolean.parseBoolean(String.valueOf(cfg.getOrDefault("reconciliationSupported", false)));
-                        boolean hasIdempotency = !isHttp || hasHttpIdempotencyHeader(cfg, sel.operation());
+                        boolean hasIdempotency = isHttp
+                            ? hasHttpIdempotencyHeader(cfg, sel.operation())
+                            : !isGraphQl || hasGraphQlIdempotencyHeader(cfg, sel.operation());
                         CommandDescriptor desc = CommandDescriptor.nativeCommand(
                             stepId,
                             new NativeCommandSelector(
@@ -1087,6 +1293,259 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             || "filesystem.objects".equalsIgnoreCase(provider);
     }
 
+    private static boolean isLlmQueryProvider(String provider) {
+        return "llm.query".equalsIgnoreCase(provider);
+    }
+
+    private static boolean isEmbeddingQueryProvider(String provider) {
+        return "embedding.query".equalsIgnoreCase(provider)
+            || "embedding.query.ollama".equalsIgnoreCase(provider);
+    }
+
+    private static boolean isGraphQlProvider(String provider) {
+        return "graphql".equalsIgnoreCase(provider)
+            || "graphql.client".equalsIgnoreCase(provider)
+            || "graphql.smallrye".equalsIgnoreCase(provider);
+    }
+
+    private static boolean isGmailQueryProvider(String provider) {
+        return "google.gmail".equalsIgnoreCase(provider)
+            || "gmail.query".equalsIgnoreCase(provider);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> operationConfigMap(Map<String, Object> bindingCfg, String operationId) {
+        Object opsObj = bindingCfg.get("operations");
+        if (opsObj instanceof Map<?, ?> opsMap && opsMap.get(operationId) instanceof Map<?, ?> found) {
+            return (Map<String, Object>) found;
+        }
+        return Map.of();
+    }
+
+    private static Optional<String> resolveSecret(
+        Map<String, Object> cfg,
+        Map<String, String> connectorSecrets,
+        String secretKeyField,
+        String fallbackSecretKeyField,
+        String literalField
+    ) {
+        return optionalString(cfg.get(secretKeyField))
+            .or(() -> optionalString(cfg.get(fallbackSecretKeyField)))
+            .flatMap(k -> Optional.ofNullable(connectorSecrets.get(k)))
+            .or(() -> optionalString(cfg.get(literalField)));
+    }
+
+    private static LlmBindingSpec parseLlmBindingSpec(
+        String bindingName,
+        Map<String, Object> cfg,
+        Map<String, String> connectorSecrets
+    ) {
+        DevLlmQueryConnector.Protocol protocol = DevLlmQueryConnector.Protocol.parse(
+            optionalString(cfg.get("protocol")).orElse("openai"));
+        String defaultUri = switch (protocol) {
+            case OPENAI -> "https://api.openai.com/v1";
+            case OLLAMA -> "http://127.0.0.1:11434";
+            case ANTHROPIC -> "https://api.anthropic.com/v1";
+        };
+        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
+            .or(() -> optionalString(cfg.get("endpointUri")))
+            .orElse(defaultUri));
+        String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
+        Optional<String> apiKey = resolveSecret(cfg, connectorSecrets, "apiKeySecret", "bearerTokenSecret", "apiKey")
+            .or(() -> optionalString(cfg.get("bearerToken")));
+        String defaultModel = optionalString(cfg.get("model")).orElse("");
+        Duration requestTimeout = Duration.ofMillis(parsePositiveInt(cfg.get("timeoutMs"), 60_000));
+        int maxResponseBytes = parsePositiveInt(cfg.get("maxResponseBytes"), 2 * 1024 * 1024);
+        String anthropicVersion = optionalString(cfg.get("anthropicVersion"))
+            .orElse(DevLlmQueryConnector.DEFAULT_ANTHROPIC_VERSION);
+        return new LlmBindingSpec(
+            ConnectorBindingName.of(bindingName), connectionRef, baseUri, protocol,
+            apiKey, defaultModel, requestTimeout, maxResponseBytes, anthropicVersion);
+    }
+
+    private static DevLlmQueryConnector.OperationSpec parseLlmOperationSpec(
+        String stepId,
+        String operationId,
+        int majorVersion,
+        String inputType,
+        String outputType,
+        Map<String, Object> bindingCfg
+    ) {
+        Map<String, Object> opCfg = operationConfigMap(bindingCfg, operationId);
+        Optional<String> model = optionalString(opCfg.get("model")).or(() -> optionalString(bindingCfg.get("model")));
+        Optional<String> systemPrompt = optionalString(opCfg.get("systemPrompt"))
+            .or(() -> optionalString(bindingCfg.get("systemPrompt")));
+        Optional<String> promptField = optionalString(opCfg.get("promptField"))
+            .or(() -> optionalString(bindingCfg.get("promptField")));
+        Optional<Double> temperature = optionalDouble(opCfg.get("temperature"))
+            .or(() -> optionalDouble(bindingCfg.get("temperature")));
+        Optional<Integer> maxTokens = optionalPositiveInt(opCfg.get("maxTokens"))
+            .or(() -> optionalPositiveInt(bindingCfg.get("maxTokens")));
+        return new DevLlmQueryConnector.OperationSpec(
+            stepId, operationId, majorVersion, inputType, outputType,
+            model, systemPrompt, promptField, temperature, maxTokens);
+    }
+
+    private static EmbeddingBindingSpec parseEmbeddingBindingSpec(
+        String bindingName,
+        String provider,
+        Map<String, Object> cfg,
+        Map<String, String> connectorSecrets
+    ) {
+        String defaultProtocol = "embedding.query.ollama".equalsIgnoreCase(provider) ? "ollama" : "openai";
+        DevEmbeddingQueryConnector.Protocol protocol = DevEmbeddingQueryConnector.Protocol.parse(
+            optionalString(cfg.get("protocol")).orElse(defaultProtocol));
+        String defaultUri = protocol == DevEmbeddingQueryConnector.Protocol.OLLAMA
+            ? "http://127.0.0.1:11434"
+            : "https://api.openai.com/v1";
+        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
+            .or(() -> optionalString(cfg.get("endpointUri")))
+            .orElse(defaultUri));
+        String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
+        Optional<String> apiKey = resolveSecret(cfg, connectorSecrets, "apiKeySecret", "bearerTokenSecret", "apiKey")
+            .or(() -> optionalString(cfg.get("bearerToken")));
+        String defaultModel = optionalString(cfg.get("model")).orElse("");
+        Duration requestTimeout = Duration.ofMillis(parsePositiveInt(cfg.get("timeoutMs"), 30_000));
+        int maxResponseBytes = parsePositiveInt(cfg.get("maxResponseBytes"), 4 * 1024 * 1024);
+        return new EmbeddingBindingSpec(
+            ConnectorBindingName.of(bindingName), connectionRef, baseUri, protocol,
+            apiKey, defaultModel, requestTimeout, maxResponseBytes);
+    }
+
+    private static DevEmbeddingQueryConnector.OperationSpec parseEmbeddingOperationSpec(
+        String stepId,
+        String operationId,
+        int majorVersion,
+        String inputType,
+        String outputType,
+        Map<String, Object> bindingCfg
+    ) {
+        Map<String, Object> opCfg = operationConfigMap(bindingCfg, operationId);
+        Optional<String> model = optionalString(opCfg.get("model")).or(() -> optionalString(bindingCfg.get("model")));
+        Optional<String> textField = optionalString(opCfg.get("textField"))
+            .or(() -> optionalString(bindingCfg.get("textField")));
+        Optional<Integer> dimensions = optionalPositiveInt(opCfg.get("dimensions"))
+            .or(() -> optionalPositiveInt(bindingCfg.get("dimensions")));
+        return new DevEmbeddingQueryConnector.OperationSpec(
+            stepId, operationId, majorVersion, inputType, outputType, model, textField, dimensions);
+    }
+
+    private static GraphQlBindingSpec parseGraphQlBindingSpec(
+        String bindingName,
+        Map<String, Object> cfg,
+        Map<String, String> connectorSecrets
+    ) {
+        String rawEndpoint = optionalString(cfg.get("endpointUri"))
+            .or(() -> optionalString(cfg.get("baseUri")))
+            .orElseThrow(() -> new IllegalArgumentException(
+                "graphql binding '" + bindingName + "' requires config.endpointUri"));
+        URI endpointUri = URI.create(rawEndpoint);
+        String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
+        Optional<String> bearerToken = optionalString(cfg.get("bearerTokenSecret"))
+            .flatMap(k -> Optional.ofNullable(connectorSecrets.get(k)))
+            .or(() -> optionalString(cfg.get("bearerToken")));
+        Optional<String> apiKeyHeader = optionalString(cfg.get("apiKeyHeader"));
+        Optional<String> apiKey = optionalString(cfg.get("apiKeySecret"))
+            .flatMap(k -> Optional.ofNullable(connectorSecrets.get(k)))
+            .or(() -> optionalString(cfg.get("apiKey")));
+        Duration requestTimeout = Duration.ofMillis(parsePositiveInt(cfg.get("timeoutMs"), 15_000));
+        int maxResponseBytes = parsePositiveInt(cfg.get("maxResponseBytes"), 2 * 1024 * 1024);
+        return new GraphQlBindingSpec(
+            ConnectorBindingName.of(bindingName), connectionRef, endpointUri,
+            bearerToken, apiKeyHeader, apiKey, requestTimeout, maxResponseBytes);
+    }
+
+    private static DevGraphQlConnector.OperationSpec parseGraphQlOperationSpec(
+        String stepId,
+        String operationId,
+        ConnectorOperationKind kind,
+        int majorVersion,
+        String inputType,
+        String outputType,
+        Map<String, Object> bindingCfg
+    ) {
+        Map<String, Object> opCfg = operationConfigMap(bindingCfg, operationId);
+        Optional<String> document = optionalString(opCfg.get("document"))
+            .or(() -> optionalString(opCfg.get("query")))
+            .or(() -> optionalString(bindingCfg.get("document")));
+        Optional<String> operationName = optionalString(opCfg.get("operationName"));
+        Optional<String> dataPath = optionalString(opCfg.get("dataPath"));
+        Optional<String> idempotencyHeader = kind == ConnectorOperationKind.COMMAND
+            ? optionalString(opCfg.get("idempotencyHeader"))
+                .or(() -> optionalString(bindingCfg.get("idempotencyHeader")))
+            : Optional.empty();
+        return new DevGraphQlConnector.OperationSpec(
+            stepId, operationId, kind, majorVersion, inputType, outputType,
+            document, operationName, dataPath, idempotencyHeader);
+    }
+
+    private static boolean hasGraphQlIdempotencyHeader(Map<String, Object> bindingCfg, String operationId) {
+        Map<String, Object> opCfg = operationConfigMap(bindingCfg, operationId);
+        return optionalString(opCfg.get("idempotencyHeader"))
+            .or(() -> optionalString(bindingCfg.get("idempotencyHeader")))
+            .isPresent();
+    }
+
+    private static GmailBindingSpec parseGmailBindingSpec(
+        String bindingName,
+        Map<String, Object> cfg,
+        Map<String, String> connectorSecrets
+    ) {
+        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
+            .or(() -> optionalString(cfg.get("endpointUri")))
+            .orElse(DevGmailQueryConnector.DEFAULT_BASE_URI.toString()));
+        String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
+        String userId = optionalString(cfg.get("userId")).orElse(DevGmailQueryConnector.DEFAULT_USER_ID);
+        Optional<String> bearerToken = resolveSecret(
+            cfg, connectorSecrets, "bearerTokenSecret", "oauthTokenSecret", "bearerToken");
+        Duration requestTimeout = Duration.ofMillis(parsePositiveInt(cfg.get("timeoutMs"), 15_000));
+        int maxResponseBytes = parsePositiveInt(cfg.get("maxResponseBytes"), 4 * 1024 * 1024);
+        return new GmailBindingSpec(
+            ConnectorBindingName.of(bindingName), connectionRef, baseUri, userId,
+            bearerToken, requestTimeout, maxResponseBytes);
+    }
+
+    private static DevGmailQueryConnector.OperationSpec parseGmailOperationSpec(
+        String stepId,
+        String operationId,
+        int majorVersion,
+        String inputType,
+        String outputType,
+        Map<String, Object> bindingCfg
+    ) {
+        Map<String, Object> opCfg = operationConfigMap(bindingCfg, operationId);
+        Optional<Integer> defaultMaxResults = optionalPositiveInt(opCfg.get("maxResults"))
+            .or(() -> optionalPositiveInt(bindingCfg.get("maxResults")));
+        Optional<String> defaultFormat = optionalString(opCfg.get("format"))
+            .or(() -> optionalString(bindingCfg.get("format")));
+        return new DevGmailQueryConnector.OperationSpec(
+            stepId, operationId, majorVersion, inputType, outputType, defaultMaxResults, defaultFormat);
+    }
+
+    private static Optional<Integer> optionalPositiveInt(Object raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        try {
+            int parsed = Integer.parseInt(raw.toString().trim());
+            return parsed > 0 ? Optional.of(parsed) : Optional.empty();
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Double> optionalDouble(Object raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        try {
+            double parsed = Double.parseDouble(raw.toString().trim());
+            return Double.isFinite(parsed) ? Optional.of(parsed) : Optional.empty();
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
     private static McpBindingSpec parseMcpBindingSpec(
         String bindingName,
         Map<String, Object> cfg,
@@ -1245,6 +1704,54 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         String connectionRef,
         URI endpointUri,
         Optional<String> bearerToken,
+        int maxResponseBytes
+    ) {
+    }
+
+    private record LlmBindingSpec(
+        ConnectorBindingName bindingName,
+        String connectionRef,
+        URI baseUri,
+        DevLlmQueryConnector.Protocol protocol,
+        Optional<String> apiKey,
+        String defaultModel,
+        Duration requestTimeout,
+        int maxResponseBytes,
+        String anthropicVersion
+    ) {
+    }
+
+    private record EmbeddingBindingSpec(
+        ConnectorBindingName bindingName,
+        String connectionRef,
+        URI baseUri,
+        DevEmbeddingQueryConnector.Protocol protocol,
+        Optional<String> apiKey,
+        String defaultModel,
+        Duration requestTimeout,
+        int maxResponseBytes
+    ) {
+    }
+
+    private record GraphQlBindingSpec(
+        ConnectorBindingName bindingName,
+        String connectionRef,
+        URI endpointUri,
+        Optional<String> bearerToken,
+        Optional<String> apiKeyHeader,
+        Optional<String> apiKey,
+        Duration requestTimeout,
+        int maxResponseBytes
+    ) {
+    }
+
+    private record GmailBindingSpec(
+        ConnectorBindingName bindingName,
+        String connectionRef,
+        URI baseUri,
+        String userId,
+        Optional<String> bearerToken,
+        Duration requestTimeout,
         int maxResponseBytes
     ) {
     }

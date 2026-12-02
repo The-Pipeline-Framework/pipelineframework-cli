@@ -1636,6 +1636,80 @@
       ]
     },
     {
+      "type": "org.pipelineframework.connector.llm.DevLlmQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.embedding.DevEmbeddingQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.graphql.DevGraphQlConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.graphql.DevGraphQlConnector$OperationConfig",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.gmail.DevGmailQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.pipelineframework.connector.objectingest.DevObjectIngestConnector$Config",
       "allDeclaredFields": true,
       "methods": [
