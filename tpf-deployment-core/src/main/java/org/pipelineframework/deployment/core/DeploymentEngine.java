@@ -264,10 +264,12 @@ public final class DeploymentEngine {
                 "Malformed s3:// URI for artifact " + label + ": " + e.getMessage(),
                 e);
         }
-        String bucket = parsed.getHost();
+        String bucket = parsed.getRawAuthority();
         String path = parsed.getRawPath();
         if (!"s3".equals(parsed.getScheme())
-            || bucket == null || !S3_BUCKET_PATTERN.matcher(bucket).matches()
+            || parsed.getRawUserInfo() != null
+            || parsed.getPort() != -1
+            || bucket == null || bucket.contains("..") || !S3_BUCKET_PATTERN.matcher(bucket).matches()
             || path == null || path.length() <= 1 || !path.startsWith("/")
             || parsed.getRawFragment() != null) {
             throw new ReleaseVerificationException(

@@ -73,10 +73,13 @@ public record CloudTargetConfiguration(
         }
         String endpointQuery = endpoint.getRawQuery();
         String combined = basePath + normalizedPath;
+        int fragmentIndex = combined.indexOf('#');
+        String beforeFragment = fragmentIndex >= 0 ? combined.substring(0, fragmentIndex) : combined;
+        String fragment = fragmentIndex >= 0 ? combined.substring(fragmentIndex) : "";
         if (endpointQuery != null && !endpointQuery.isBlank()) {
-            combined = combined + (combined.contains("?") ? "&" : "?") + endpointQuery;
+            beforeFragment = beforeFragment + (beforeFragment.contains("?") ? "&" : "?") + endpointQuery;
         }
-        return URI.create(endpoint.getScheme() + "://" + endpoint.getRawAuthority() + combined);
+        return URI.create(endpoint.getScheme() + "://" + endpoint.getRawAuthority() + beforeFragment + fragment);
     }
 
     static String encodePathSegment(String value) {

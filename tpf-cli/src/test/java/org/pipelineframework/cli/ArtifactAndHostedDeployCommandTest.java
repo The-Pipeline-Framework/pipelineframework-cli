@@ -287,6 +287,24 @@ class ArtifactAndHostedDeployCommandTest {
 
         DeployCommand.verifyUploadedArtifactMatchesDescriptor(matchingExact, declaredUnversioned);
         DeployCommand.verifyUploadedArtifactMatchesDescriptor(matchingVersioned, declaredUnversioned);
+
+        var declaredPinned = new PipelineReleaseArtifactDescriptor(
+            "work-and-recovery", "lambda-zip",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip?versionId=v1",
+            digest, List.of(), List.of());
+        var uploadedWithMatchingVersion = new CloudArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1", digest, 100);
+        var uploadedWithDifferentVersion = new CloudArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v2", digest, 100);
+        DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedWithMatchingVersion, declaredPinned);
+        assertThrows(
+            DeploymentException.class,
+            () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedWithDifferentVersion, declaredPinned));
+
         DeploymentException uriMismatch = assertThrows(
             DeploymentException.class,
             () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(wrongBucket, declaredUnversioned));

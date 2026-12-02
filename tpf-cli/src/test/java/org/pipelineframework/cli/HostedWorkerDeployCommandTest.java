@@ -611,6 +611,82 @@ class HostedWorkerDeployCommandTest {
         assertEquals(nestedPackageJar, cloud.deployment().entries().getFirst().packagePath());
         assertEquals(LAMBDA_HANDLER_JAR, cloud.deployment().entries().getFirst().entryPackagePath());
         assertEquals("s3://tpf-bucket/nested/function.zip?versionId=v3", cloud.artifacts().getFirst().uri());
+
+        // Without a template, single nested JAR compiled truth is discovered automatically
+        HostedWorkerReleaseBuilder.PreparedHostedWorker discovered = new HostedWorkerReleaseBuilder().prepare(
+            new HostedWorkerReleaseBuilder.BuildOptions(
+                workerZip, null, reorderedContractFile, "3.0.1-auto", "nested-auto", null, null));
+        PipelineReleaseDescriptor discoveredCloud =
+            discovered.buildCloudDescriptor("s3://worker-builds.123/tpf/releases/nested/function.zip?versionId=v4");
+        assertEquals(nestedPackageJar, discoveredCloud.deployment().entries().getFirst().packagePath());
+        var loadedNumericBucket = org.pipelineframework.deployment.core.DeploymentEngine.loadCloudS3Release(
+            discovered.buildCloudReleaseBytes("s3://worker-builds.123/tpf/releases/nested/function.zip?versionId=v4"),
+            discovered.contract());
+        assertEquals("s3://worker-builds.123/tpf/releases/nested/function.zip?versionId=v4",
+            loadedNumericBucket.descriptor().artifacts().getFirst().uri());
+
+        // Ambiguous compiled truth across root and nested JAR is rejected before upload when no template is provided
+        Path ambiguousZip = temporaryDirectory.resolve("ambiguous-truth.zip");
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(ambiguousZip))) {
+            out.putNextEntry(new ZipEntry("META-INF/pipeline/pipeline-contract.json"));
+            out.write(PipelineJson.mapper().writeValueAsBytes(contract));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry(nestedPackageJar));
+            ByteArrayOutputStream appJar = new ByteArrayOutputStream();
+            try (ZipOutputStream jar = new ZipOutputStream(appJar)) {
+                jar.putNextEntry(new ZipEntry("META-INF/pipeline/pipeline-contract.json"));
+                jar.write(PipelineJson.mapper().writeValueAsBytes(contract));
+                jar.closeEntry();
+            }
+            out.write(appJar.toByteArray());
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry(LAMBDA_HANDLER_JAR));
+            out.write(jarWithClass(LAMBDA_HANDLER_CLASS_ENTRY));
+            out.closeEntry();
+        }
+        IllegalArgumentException ambiguous = org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class,
+            () -> new HostedWorkerReleaseBuilder().prepare(
+                new HostedWorkerReleaseBuilder.BuildOptions(ambiguousZip, null, null, "1.0.0", "w", null, null)));
+        assertTrue(ambiguous.getMessage().contains("Ambiguous compiled truth"), ambiguous.getMessage());
+    }
+
+    @Test
+    void writeReleaseRejectsSameFileAsWorkerOrSymlinkToTemplateBeforeNetwork() throws Exception {
+        PipelineContractDescriptor contract = sampleContract("orders", "sha256:" + "8".repeat(64), "orders-worker");
+        Path workerZip = createQuarkusWorkerZip(temporaryDirectory.resolve("samefile-function.zip"), contract, LAMBDA_HANDLER_JAR);
+        Path templatePath = temporaryDirectory.resolve("samefile-template.json");
+        Files.writeString(templatePath, "{}");
+        Path templateSymlink = Files.createSymbolicLink(temporaryDirectory.resolve("template-link.json"), templatePath);
+
+        AtomicInteger httpCalls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            httpCalls.incrementAndGet();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            Path config = writeDeployConfig(server.getAddress().getPort(), "TPF_HOSTED");
+            var resolver = new EnvironmentCredentialResolver(Map.of("TPF_CLOUD_TOKEN", "tok"));
+
+            String errWorker = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(),
+                "--write-release", workerZip.toString(),
+                "--config", config.toString());
+            assertTrue(errWorker.contains("must not overwrite --worker"), errWorker);
+
+            String errSymlink = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(),
+                "--release", templatePath.toString(),
+                "--write-release", templateSymlink.toString(),
+                "--config", config.toString());
+            assertTrue(errSymlink.contains("must not overwrite --release"), errSymlink);
+            assertEquals(0, httpCalls.get());
+        } finally {
+            server.stop(0);
+        }
     }
 
     private String executeExpectingFailure(EnvironmentCredentialResolver resolver, String... args) {

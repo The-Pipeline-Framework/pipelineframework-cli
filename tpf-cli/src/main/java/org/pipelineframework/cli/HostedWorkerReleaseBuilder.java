@@ -63,8 +63,21 @@ final class HostedWorkerReleaseBuilder {
         String releaseVersion,
         String artifactId,
         String entryId,
-        String entryClass
-    ) {}
+        String entryClass,
+        Path pomSourcePath
+    ) {
+        BuildOptions(
+            Path workerZip,
+            Path releaseTemplate,
+            Path contractOverride,
+            String releaseVersion,
+            String artifactId,
+            String entryId,
+            String entryClass
+        ) {
+            this(workerZip, releaseTemplate, contractOverride, releaseVersion, artifactId, entryId, entryClass, null);
+        }
+    }
 
     private record PomCoordinates(String artifactId, String version) {}
 
@@ -165,15 +178,23 @@ final class HostedWorkerReleaseBuilder {
             }
         }
 
-        String packagePath = templateEntry != null && templateEntry.packagePath() != null && !templateEntry.packagePath().isBlank()
+        String explicitPackagePath = templateEntry != null && !isBlank(templateEntry.packagePath())
             ? templateEntry.packagePath().trim()
-            : ".";
+            : null;
         String entryClass = resolveEntryClass(options.entryClass(), templateEntry);
 
+        String packagePath;
         Map<String, byte[]> compiledTruthFiles;
         String locatedEntryPackagePath;
         try (ZipFile zip = openAndValidateZip(workerZip)) {
-            compiledTruthFiles = extractCompiledTruth(zip, packagePath);
+            if (explicitPackagePath != null) {
+                packagePath = explicitPackagePath;
+                compiledTruthFiles = extractCompiledTruth(zip, packagePath);
+            } else {
+                DiscoveredCompiledTruth discovered = discoverCompiledTruth(zip);
+                packagePath = discovered.packagePath();
+                compiledTruthFiles = discovered.files();
+            }
             locatedEntryPackagePath = locateEntryClassPackage(zip, entryClass);
         }
 
@@ -211,7 +232,10 @@ final class HostedWorkerReleaseBuilder {
             }
         }
 
-        PomCoordinates pom = readAdjacentPom(workerZip);
+        Path pomLookupPath = options.pomSourcePath() != null
+            ? options.pomSourcePath().toAbsolutePath().normalize()
+            : workerZip;
+        PomCoordinates pom = readAdjacentPom(pomLookupPath);
         String artifactId = resolveArtifactId(options.artifactId(), templateWorkerArtifact, pom);
         String entryId = resolveEntryId(options.entryId(), templateEntry, artifactId);
         String releaseVersion = resolveReleaseVersion(options.releaseVersion(), template, pom, contract, digestHex);
@@ -313,6 +337,60 @@ final class HostedWorkerReleaseBuilder {
         if (!seenNames.add(name) || !seenNormalized.add(trimmed)) {
             throw new IllegalArgumentException("Duplicate archive entry: " + name);
         }
+    }
+
+    private record DiscoveredCompiledTruth(String packagePath, Map<String, byte[]> files) {}
+
+    private static DiscoveredCompiledTruth discoverCompiledTruth(ZipFile zip) throws IOException {
+        List<String> matchingPackages = new ArrayList<>();
+        Map<String, byte[]> selectedFiles = null;
+
+        Map<String, byte[]> rootFiles = readCompiledTruthFromZip(zip);
+        if (rootFiles.containsKey(CONTRACT_ENTRY)) {
+            matchingPackages.add(".");
+            selectedFiles = rootFiles;
+        }
+
+        List<String> nestedJars = new ArrayList<>();
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry entry = entries.nextElement();
+            if (!entry.isDirectory() && entry.getName().endsWith(".jar")) {
+                nestedJars.add(entry.getName());
+            }
+        }
+        nestedJars.sort(String::compareTo);
+
+        for (String jarName : nestedJars) {
+            ZipEntry jarEntry = zip.getEntry(jarName);
+            if (jarEntry == null) {
+                continue;
+            }
+            Path tempJar = extractBoundedTempJar(zip, jarEntry);
+            try (ZipFile nestedZip = new ZipFile(tempJar.toFile())) {
+                validateZipSafety(nestedZip, jarName);
+                Map<String, byte[]> nestedFiles = readCompiledTruthFromZip(nestedZip);
+                if (nestedFiles.containsKey(CONTRACT_ENTRY)) {
+                    matchingPackages.add(jarName);
+                    if (selectedFiles == null) {
+                        selectedFiles = nestedFiles;
+                    }
+                }
+            } finally {
+                Files.deleteIfExists(tempJar);
+            }
+        }
+
+        if (matchingPackages.isEmpty()) {
+            throw new IllegalArgumentException(
+                "Worker archive is missing " + CONTRACT_ENTRY + " at archive root or inside any nested JAR");
+        }
+        if (matchingPackages.size() > 1) {
+            throw new IllegalArgumentException(
+                "Ambiguous compiled truth: " + CONTRACT_ENTRY + " found in multiple packages: "
+                    + matchingPackages + ". Provide --release with an explicit deployment entry packagePath.");
+        }
+        return new DiscoveredCompiledTruth(matchingPackages.getFirst(), selectedFiles);
     }
 
     private static Map<String, byte[]> extractCompiledTruth(ZipFile zip, String packagePath) throws IOException {
@@ -470,18 +548,20 @@ final class HostedWorkerReleaseBuilder {
     private static Path extractBoundedTempJar(ZipFile zip, ZipEntry jarEntry) throws IOException {
         Path tempJar = Files.createTempFile("tpf-worker-lib-", ".jar");
         boolean success = false;
-        try (InputStream in = zip.getInputStream(jarEntry);
-             OutputStream out = Files.newOutputStream(tempJar)) {
-            byte[] buffer = new byte[64 * 1024];
-            long total = 0L;
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                total += read;
-                if (total > MAX_NESTED_JAR_BYTES) {
-                    throw new IllegalArgumentException(
-                        "Nested JAR exceeds 64 MiB limit: " + jarEntry.getName());
+        try {
+            try (InputStream in = zip.getInputStream(jarEntry);
+                 OutputStream out = Files.newOutputStream(tempJar)) {
+                byte[] buffer = new byte[64 * 1024];
+                long total = 0L;
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    total += read;
+                    if (total > MAX_NESTED_JAR_BYTES) {
+                        throw new IllegalArgumentException(
+                            "Nested JAR exceeds 64 MiB limit: " + jarEntry.getName());
+                    }
+                    out.write(buffer, 0, read);
                 }
-                out.write(buffer, 0, read);
             }
             success = true;
             return tempJar;

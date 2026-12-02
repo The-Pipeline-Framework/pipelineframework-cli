@@ -577,6 +577,58 @@ class CloudTargetTest {
             () -> configuration(URI.create("ftp://127.0.0.1/releases")));
     }
 
+    @Test
+    void endpointUriPlacesEndpointQueryBeforeFragmentAndPreservesExistingQuery() {
+        CloudTargetConfiguration cfg = configuration(URI.create("https://api.example.test/cloud?tenant=example"));
+        assertEquals(
+            "https://api.example.test/cloud/applications/app_1/deployments/dep_1/executions?tenant=example#details",
+            cfg.endpointUri("/applications/app_1/deployments/dep_1/executions#details").toASCIIString());
+        assertEquals(
+            "https://api.example.test/cloud/executions?deploymentId=dep_1&tenant=example#top",
+            cfg.endpointUri("/executions?deploymentId=dep_1#top").toASCIIString());
+    }
+
+    @Test
+    void resolveLiveUrlsHandlesCaseInsensitiveSchemeAndNeverFailsActivationOnMalformedOptionalUrl() throws Exception {
+        byte[] descriptorBytes = "{\"schemaVersion\":2}".getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/deployments", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] response = ("""
+                {
+                  "deploymentId": "dep-urls",
+                  "status": "ACTIVATED",
+                  "activationId": "act-urls",
+                  "applicationId": "app_123",
+                  "executionApiPath": "HTTPS://exec.example.test/runs?deploymentId=dep-urls",
+                  "consoleExecutionPath": "https://bad host/console"
+                }
+                """).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            CloudTarget target = new CloudTarget(
+                new CloudTargetConfiguration(
+                    URI.create("http://127.0.0.1:" + port),
+                    "acme", "orders", "staging", "TPF_HOSTED", "cloud"),
+                new DeploymentServices(ref -> Optional.of(new Credential.Bearer("secret"))));
+            var plan = target.plan(verified(descriptorBytes), new DeploymentRequest("staging", "k-urls"));
+            var result = target.activate(plan, target.verifyRuntime(plan, target.materialize(plan, target.register(plan))));
+            assertEquals(DeploymentStatus.ACTIVATED, result.status());
+            assertEquals("HTTPS://exec.example.test/runs?deploymentId=dep-urls", result.executionApiUrl());
+            // Malformed consoleExecutionPath falls back to safe applicationId-derived console URL without failing activation
+            assertEquals(
+                "http://127.0.0.1:" + port + "/applications/app_123/deployments/dep-urls/executions",
+                result.consoleExecutionUrl());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static CloudTargetConfiguration configuration(URI endpoint) {
         return new CloudTargetConfiguration(
             endpoint, "example", "payments", "staging", "CUSTOMER_MANAGED", "cloud");

@@ -1,8 +1,10 @@
 package org.pipelineframework.cli;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -128,44 +130,70 @@ final class DeployCommand implements Callable<Integer> {
             throw new IllegalArgumentException(
                 "--worker requires a tpf-cloud environment with mode TPF_HOSTED; found mode " + cloudConfig.mode());
         }
-        if (writeRelease != null && release != null
-            && writeRelease.toAbsolutePath().normalize().equals(release.toAbsolutePath().normalize())) {
+        if (writeRelease != null && release != null && isSameFileOrPath(writeRelease, release)) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --release template in place");
         }
-
-        // 1. Local pre-flight validation BEFORE any network call.
-        HostedWorkerReleaseBuilder.PreparedHostedWorker prepared = new HostedWorkerReleaseBuilder().prepare(
-            new HostedWorkerReleaseBuilder.BuildOptions(
-                worker, release, contract, releaseVersion, artifactId, entryId, entryClass));
-
-        // 2. Upload the validated worker ZIP via presigned S3 intake.
-        CloudArtifactUploader uploader = new CloudArtifactUploader(cloudConfig, credentials);
-        CloudArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.workerZip());
-        if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
-            throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET,
-                "Uploaded worker digest " + uploaded.artifactDigest()
-                    + " does not match local worker digest " + prepared.fileDigest().artifactDigest());
+        if (writeRelease != null && isSameFileOrPath(writeRelease, worker)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --worker archive");
         }
-        String pinnedArtifactUri = uploaded.pinnedArtifactUri();
 
-        // 3. Synthesize or rewrite clean schema-v2 s3://-only pipeline-release.json (never mutating --release).
-        byte[] cloudReleaseBytes = prepared.buildCloudReleaseBytes(pinnedArtifactUri);
-        LoadedRelease releaseIdentity = DeploymentEngine.loadCloudS3Release(cloudReleaseBytes, prepared.contract());
-        if (writeRelease != null) {
-            Path targetPath = writeRelease.toAbsolutePath().normalize();
-            if (targetPath.getParent() != null) {
-                Files.createDirectories(targetPath.getParent());
+        Path originalWorker = worker.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(originalWorker)) {
+            throw new IllegalArgumentException("Worker archive does not exist: " + worker);
+        }
+
+        // Snapshot worker ZIP once so pre-flight validation and upload observe the exact same immutable bytes.
+        Path stagedWorker = Files.createTempFile("tpf-worker-deploy-", ".zip");
+        try {
+            Files.copy(originalWorker, stagedWorker, StandardCopyOption.REPLACE_EXISTING);
+
+            // 1. Local pre-flight validation BEFORE any network call.
+            HostedWorkerReleaseBuilder.PreparedHostedWorker prepared = new HostedWorkerReleaseBuilder().prepare(
+                new HostedWorkerReleaseBuilder.BuildOptions(
+                    stagedWorker, release, contract, releaseVersion, artifactId, entryId, entryClass, originalWorker));
+
+            // 2. Upload the validated worker snapshot via presigned S3 intake.
+            CloudArtifactUploader uploader = new CloudArtifactUploader(cloudConfig, credentials);
+            CloudArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.workerZip());
+            if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Uploaded worker digest " + uploaded.artifactDigest()
+                        + " does not match local worker digest " + prepared.fileDigest().artifactDigest());
             }
-            Files.write(targetPath, cloudReleaseBytes);
-        }
+            String pinnedArtifactUri = uploaded.pinnedArtifactUri();
 
-        // 4. Register, deploy, poll to ACTIVATED, and emit Live URLs.
-        DeploymentResult result = engine.deployCloudRelease(
-            environment, cloudReleaseBytes, Path.of(".tpf"), loadedConfiguration, prepared.contract());
-        emitDeployOutput(out, result, releaseIdentity, pinnedArtifactUri);
-        return 0;
+            // 3. Synthesize or rewrite clean schema-v2 s3://-only pipeline-release.json (never mutating --release).
+            byte[] cloudReleaseBytes = prepared.buildCloudReleaseBytes(pinnedArtifactUri);
+            LoadedRelease releaseIdentity = DeploymentEngine.loadCloudS3Release(cloudReleaseBytes, prepared.contract());
+            if (writeRelease != null) {
+                Path targetPath = writeRelease.toAbsolutePath().normalize();
+                if (targetPath.getParent() != null) {
+                    Files.createDirectories(targetPath.getParent());
+                }
+                Files.write(targetPath, cloudReleaseBytes);
+            }
+
+            // 4. Register, deploy, poll to ACTIVATED, and emit Live URLs.
+            DeploymentResult result = engine.deployCloudRelease(
+                environment, cloudReleaseBytes, Path.of(".tpf"), loadedConfiguration, prepared.contract());
+            emitDeployOutput(out, result, releaseIdentity, pinnedArtifactUri);
+            return 0;
+        } finally {
+            Files.deleteIfExists(stagedWorker);
+        }
+    }
+
+    private static boolean isSameFileOrPath(Path left, Path right) throws IOException {
+        Path normalizedLeft = left.toAbsolutePath().normalize();
+        Path normalizedRight = right.toAbsolutePath().normalize();
+        if (normalizedLeft.equals(normalizedRight)) {
+            return true;
+        }
+        return Files.exists(normalizedLeft) && Files.exists(normalizedRight)
+            && Files.isSameFile(normalizedLeft, normalizedRight);
     }
 
     private void validateWorkerOptionCombinations() {
@@ -299,10 +327,11 @@ final class DeployCommand implements Callable<Integer> {
                     + " does not match immutable pipeline-release.json digest " + declared.digest());
         }
         if (declared.uri() != null && declared.uri().startsWith("s3://")) {
-            if (!s3UriMatches(uploaded.artifactUri(), declared.uri())) {
+            String effectiveUri = uploaded.pinnedArtifactUri();
+            if (!s3UriMatches(effectiveUri, declared.uri())) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Uploaded artifact " + declared.artifactId() + " URI " + uploaded.artifactUri()
+                    "Uploaded artifact " + declared.artifactId() + " URI " + effectiveUri
                         + " does not match immutable pipeline-release.json URI " + declared.uri());
             }
         }

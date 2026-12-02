@@ -269,7 +269,10 @@ final class CloudTarget implements DeploymentTarget {
 
     private String resolveExecutionApiUrl() {
         if (!executionApiPath.isBlank()) {
-            return resolveLiveUrl(executionApiPath);
+            String resolved = resolveLiveUrl(executionApiPath);
+            if (!resolved.isBlank()) {
+                return resolved;
+            }
         }
         if (configuration.isHosted() && !deploymentId.isBlank()) {
             String fallbackPath = EXECUTION_API_PATH.formatted(
@@ -284,7 +287,10 @@ final class CloudTarget implements DeploymentTarget {
 
     private String resolveConsoleExecutionUrl() {
         if (!consoleExecutionPath.isBlank()) {
-            return resolveLiveUrl(consoleExecutionPath);
+            String resolved = resolveLiveUrl(consoleExecutionPath);
+            if (!resolved.isBlank()) {
+                return resolved;
+            }
         }
         if (configuration.isHosted() && !applicationId.isBlank() && !deploymentId.isBlank()) {
             String fallbackPath = CONSOLE_EXECUTION_PATH.formatted(
@@ -300,12 +306,21 @@ final class CloudTarget implements DeploymentTarget {
         if (trimmed.isEmpty()) {
             return "";
         }
-        if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-            URI absolute = URI.create(trimmed);
-            CloudTargetConfiguration.validateEndpointUri(absolute, "TPF Cloud live URL");
-            return absolute.toASCIIString();
+        try {
+            URI parsed = URI.create(trimmed);
+            String scheme = parsed.getScheme();
+            if (scheme != null) {
+                if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                    return "";
+                }
+                CloudTargetConfiguration.validateEndpointUri(parsed, "TPF Cloud live URL");
+                return parsed.toASCIIString();
+            }
+            return configuration.endpointUri(trimmed).toASCIIString();
+        } catch (IllegalArgumentException ignored) {
+            // Optional Live URL metadata must never fail an already-activated remote deployment.
+            return "";
         }
-        return configuration.endpointUri(trimmed).toASCIIString();
     }
 
     private DeploymentException timeoutException() {
