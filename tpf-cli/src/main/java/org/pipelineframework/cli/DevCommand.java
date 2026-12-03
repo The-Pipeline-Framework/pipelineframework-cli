@@ -3,7 +3,9 @@ package org.pipelineframework.cli;
 import java.io.PrintWriter;
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -56,6 +58,14 @@ final class DevCommand implements Callable<Integer> {
         description = "Allow plaintext HTTP on loopback addresses for local development (default: true).")
     private boolean allowLoopbackHttp;
 
+    @Option(names = "--replay-dir",
+        description = "Optional directory (or .json file path) to emit native TPF replay datasets for each execution.")
+    private Path replayDir;
+
+    @Option(names = "--timeout",
+        description = "Optional per-step/execution timeout (e.g. 120s, 2m, PT120S, or plain seconds). Connector timeoutMs in pipeline.yaml are also honored automatically.")
+    private String timeout;
+
     @Spec
     private CommandSpec spec;
 
@@ -67,6 +77,7 @@ final class DevCommand implements Callable<Integer> {
         try {
             String effectiveSecret = resolveSecret(secret);
             URI effectiveConnectorHost = connectorHost != null ? connectorHost : functionHost;
+            Optional<Duration> parsedTimeout = parseTimeout(timeout);
             TpfLocalDevRuntime.initializeNativeBootstrap();
             CountDownLatch stop = new CountDownLatch(1);
             try (TpfLocalDevRuntime runtime = new TpfLocalDevRuntime(
@@ -77,7 +88,9 @@ final class DevCommand implements Callable<Integer> {
                 dataDir,
                 maxRetries,
                 Map.copyOf(connectorSecrets),
-                allowLoopbackHttp)) {
+                allowLoopbackHttp,
+                Optional.ofNullable(replayDir),
+                parsedTimeout)) {
                 runtime.startHttp(port, startNanos, out);
                 Thread shutdownHook = new Thread(() -> {
                     runtime.close();
@@ -100,6 +113,29 @@ final class DevCommand implements Callable<Integer> {
         } catch (Exception e) {
             return CliSupport.failure(e, err);
         }
+    }
+
+    static Optional<Duration> parseTimeout(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = raw.trim();
+        Duration parsed;
+        if (trimmed.regionMatches(true, 0, "PT", 0, 2) || trimmed.regionMatches(true, 0, "P", 0, 1)) {
+            parsed = Duration.parse(trimmed.toUpperCase(Locale.ROOT));
+        } else if (trimmed.endsWith("ms") || trimmed.endsWith("MS")) {
+            parsed = Duration.ofMillis(Long.parseLong(trimmed.substring(0, trimmed.length() - 2).trim()));
+        } else if (trimmed.endsWith("s") || trimmed.endsWith("S")) {
+            parsed = Duration.ofSeconds(Long.parseLong(trimmed.substring(0, trimmed.length() - 1).trim()));
+        } else if (trimmed.endsWith("m") || trimmed.endsWith("M")) {
+            parsed = Duration.ofMinutes(Long.parseLong(trimmed.substring(0, trimmed.length() - 1).trim()));
+        } else {
+            parsed = Duration.ofSeconds(Long.parseLong(trimmed));
+        }
+        if (parsed.isZero() || parsed.isNegative()) {
+            throw new IllegalArgumentException("--timeout must be positive: " + raw);
+        }
+        return Optional.of(parsed);
     }
 
     private static String resolveSecret(String flagValue) {
