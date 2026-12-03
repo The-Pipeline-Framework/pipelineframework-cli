@@ -258,6 +258,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         });
         this.replayOutputPath = replayOutputPath.map(p -> p.toAbsolutePath().normalize());
         this.stepTimeout = requestedTimeout.orElse(DEFAULT_STEP_TIMEOUT);
+        ensureContextManagerProviderInitialized();
 
         this.retryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "tpf-dev-retry-scheduler");
@@ -2141,6 +2142,23 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             return getUnit(tenantId, unitId)
                 .chain(u -> interactions.get(tenantId, u.primaryInteractionId()))
                 .map(r -> r.orElseThrow(() -> new IllegalStateException("Await interaction not found")));
+        }
+    }
+
+    /**
+     * Eagerly initializes MicroProfile Context Propagation's singleton provider on a single
+     * synchronized path before {@code tpf dev} starts worker or HTTP threads.
+     *
+     * <p>{@code ContextManagerProvider.instance()} in MicroProfile Context Propagation 1.3 has a
+     * non-synchronized check-then-CAS ServiceLoader loop that throws
+     * {@code IllegalStateException("ContextManagerProvider already set")} when two threads race
+     * on first access after process startup.</p>
+     */
+    public static synchronized void ensureContextManagerProviderInitialized() {
+        try {
+            org.eclipse.microprofile.context.spi.ContextManagerProvider.instance();
+        } catch (IllegalStateException ignored) {
+            // Provider is already initialized or absent from the classpath.
         }
     }
 
