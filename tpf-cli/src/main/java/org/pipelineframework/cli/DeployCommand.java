@@ -106,7 +106,7 @@ final class DeployCommand implements Callable<Integer> {
             if (artifacts != null && !artifacts.isEmpty()) {
                 uploadAndVerifyArtifacts(envConfig, releaseIdentity);
             }
-            DeploymentResult result = engine.deploy(environment, descriptor, Path.of(".tpf"), loadedConfiguration);
+            DeploymentResult result = engine.deploy(environment, releaseIdentity, Path.of(".tpf"), loadedConfiguration);
             emitDeployOutput(out, result, releaseIdentity, null);
             return 0;
         } catch (Exception e) {
@@ -137,6 +137,14 @@ final class DeployCommand implements Callable<Integer> {
         if (writeRelease != null && isSameFileOrPath(writeRelease, worker)) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --worker archive");
+        }
+        if (writeRelease != null && config != null && isSameFileOrPath(writeRelease, config)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --config file");
+        }
+        if (writeRelease != null && contract != null && isSameFileOrPath(writeRelease, contract)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --contract file");
         }
 
         Path originalWorker = worker.toAbsolutePath().normalize();
@@ -338,16 +346,42 @@ final class DeployCommand implements Callable<Integer> {
     }
 
     private static boolean s3UriMatches(String uploadedUri, String declaredUri) {
-        if (declaredUri.equals(uploadedUri)) {
+        String normalizedDeclared = normalizePercentEncodingCase(declaredUri);
+        String normalizedUploaded = normalizePercentEncodingCase(uploadedUri);
+        if (normalizedDeclared.equals(normalizedUploaded)) {
             return true;
         }
         // When the descriptor omits ?versionId=..., accept a version-pinned S3 URI for the exact same bucket/key.
-        if (!declaredUri.contains("?") && uploadedUri != null) {
-            int queryIndex = uploadedUri.indexOf('?');
-            if (queryIndex > 0 && declaredUri.equals(uploadedUri.substring(0, queryIndex))) {
+        if (!normalizedDeclared.contains("?") && normalizedUploaded != null) {
+            int queryIndex = normalizedUploaded.indexOf('?');
+            if (queryIndex > 0 && normalizedDeclared.equals(normalizedUploaded.substring(0, queryIndex))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String normalizePercentEncodingCase(String uri) {
+        if (uri == null || uri.indexOf('%') < 0) {
+            return uri;
+        }
+        StringBuilder normalized = new StringBuilder(uri.length());
+        for (int i = 0; i < uri.length(); i++) {
+            char ch = uri.charAt(i);
+            if (ch == '%' && i + 2 < uri.length()
+                && isHexDigit(uri.charAt(i + 1)) && isHexDigit(uri.charAt(i + 2))) {
+                normalized.append('%')
+                    .append(Character.toUpperCase(uri.charAt(i + 1)))
+                    .append(Character.toUpperCase(uri.charAt(i + 2)));
+                i += 2;
+            } else {
+                normalized.append(ch);
+            }
+        }
+        return normalized.toString();
+    }
+
+    private static boolean isHexDigit(char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
     }
 }

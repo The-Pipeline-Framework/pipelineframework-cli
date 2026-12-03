@@ -24,6 +24,8 @@ import java.util.zip.ZipFile;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.pipelineframework.config.pipeline.PipelineJson;
+import org.pipelineframework.deployment.core.DeploymentEngine;
+import org.pipelineframework.deployment.release.ReleaseVerificationException;
 import org.pipelineframework.deployment.target.cloud.CloudArtifactUploader;
 import org.pipelineframework.orchestrator.PipelineBundleStepDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
@@ -188,15 +190,10 @@ final class HostedWorkerReleaseBuilder {
         Map<String, byte[]> compiledTruthFiles;
         String locatedEntryPackagePath;
         try (ZipFile zip = openAndValidateZip(workerZip)) {
-            if (explicitPackagePath != null) {
-                packagePath = explicitPackagePath;
-                compiledTruthFiles = extractCompiledTruth(zip, packagePath);
-            } else {
-                DiscoveredCompiledTruth discovered = discoverCompiledTruth(zip);
-                packagePath = discovered.packagePath();
-                compiledTruthFiles = discovered.files();
-            }
-            locatedEntryPackagePath = locateEntryClassPackage(zip, entryClass);
+            ArchivePackageInspection inspection = inspectArchivePackages(zip, explicitPackagePath, entryClass);
+            packagePath = inspection.packagePath();
+            compiledTruthFiles = inspection.compiledTruthFiles();
+            locatedEntryPackagePath = inspection.entryPackagePath();
         }
 
         byte[] contractBytes = compiledTruthFiles.get(CONTRACT_ENTRY);
@@ -340,41 +337,93 @@ final class HostedWorkerReleaseBuilder {
         }
     }
 
-    private record DiscoveredCompiledTruth(String packagePath, Map<String, byte[]> files) {}
+    private record ArchivePackageInspection(
+        String packagePath,
+        Map<String, byte[]> compiledTruthFiles,
+        String entryPackagePath
+    ) {}
 
-    private static DiscoveredCompiledTruth discoverCompiledTruth(ZipFile zip) throws IOException {
-        List<String> matchingPackages = new ArrayList<>();
-        Map<String, byte[]> selectedFiles = null;
+    private static boolean isLibJar(String name) {
+        return name.startsWith("lib/") && name.indexOf('/', 4) < 0 && name.endsWith(".jar");
+    }
 
-        Map<String, byte[]> rootFiles = readCompiledTruthFromZip(zip);
-        if (rootFiles.containsKey(CONTRACT_ENTRY)) {
-            matchingPackages.add(".");
-            selectedFiles = rootFiles;
+    private static ArchivePackageInspection inspectArchivePackages(
+        ZipFile zip,
+        String explicitPackagePath,
+        String entryClass
+    ) throws IOException {
+        String classResource = entryClass.replace('.', '/') + ".class";
+        List<String> truthMatches = new ArrayList<>();
+        Map<String, byte[]> selectedTruthFiles = null;
+        List<String> entryMatches = new ArrayList<>();
+
+        // Inspect archive root "."
+        ZipEntry rootClassEntry = zip.getEntry(classResource);
+        if (rootClassEntry != null && !rootClassEntry.isDirectory()) {
+            entryMatches.add(".");
+        }
+        if (explicitPackagePath == null) {
+            Map<String, byte[]> rootFiles = readCompiledTruthFromZip(zip);
+            if (rootFiles.containsKey(CONTRACT_ENTRY)) {
+                truthMatches.add(".");
+                selectedTruthFiles = rootFiles;
+            }
+        } else if (".".equals(explicitPackagePath)) {
+            selectedTruthFiles = readCompiledTruthFromZip(zip);
+        } else {
+            ZipEntry declaredEntry = zip.getEntry(explicitPackagePath);
+            if (declaredEntry == null || declaredEntry.isDirectory()) {
+                throw new IllegalArgumentException(
+                    "Declared packagePath JAR is absent from worker archive: " + explicitPackagePath);
+            }
         }
 
-        List<String> nestedJars = new ArrayList<>();
+        // Collect all nested JARs to inspect in a single pass (each JAR extracted at most once).
+        Set<String> jarsToInspect = new LinkedHashSet<>();
+        List<String> sortedJars = new ArrayList<>();
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry entry = entries.nextElement();
-            if (!entry.isDirectory() && entry.getName().endsWith(".jar")) {
-                nestedJars.add(entry.getName());
+            if (entry.isDirectory()) {
+                continue;
+            }
+            String name = entry.getName();
+            if (explicitPackagePath == null) {
+                if (name.endsWith(".jar")) {
+                    sortedJars.add(name);
+                }
+            } else if (isLibJar(name) || explicitPackagePath.equals(name)) {
+                sortedJars.add(name);
             }
         }
-        nestedJars.sort(String::compareTo);
+        sortedJars.sort(String::compareTo);
+        jarsToInspect.addAll(sortedJars);
 
-        for (String jarName : nestedJars) {
+        for (String jarName : jarsToInspect) {
             ZipEntry jarEntry = zip.getEntry(jarName);
             if (jarEntry == null) {
                 continue;
             }
+            boolean checkTruth = explicitPackagePath == null || explicitPackagePath.equals(jarName);
+            boolean checkEntryClass = isLibJar(jarName);
             Path tempJar = extractBoundedTempJar(zip, jarEntry);
             try (ZipFile nestedZip = new ZipFile(tempJar.toFile())) {
                 validateZipSafety(nestedZip, jarName);
-                Map<String, byte[]> nestedFiles = readCompiledTruthFromZip(nestedZip);
-                if (nestedFiles.containsKey(CONTRACT_ENTRY)) {
-                    matchingPackages.add(jarName);
-                    if (selectedFiles == null) {
-                        selectedFiles = nestedFiles;
+                if (checkTruth) {
+                    Map<String, byte[]> nestedFiles = readCompiledTruthFromZip(nestedZip);
+                    if (explicitPackagePath != null) {
+                        selectedTruthFiles = nestedFiles;
+                    } else if (nestedFiles.containsKey(CONTRACT_ENTRY)) {
+                        truthMatches.add(jarName);
+                        if (selectedTruthFiles == null) {
+                            selectedTruthFiles = nestedFiles;
+                        }
+                    }
+                }
+                if (checkEntryClass) {
+                    ZipEntry classEntry = nestedZip.getEntry(classResource);
+                    if (classEntry != null && !classEntry.isDirectory()) {
+                        entryMatches.add(jarName);
                     }
                 }
             } finally {
@@ -382,33 +431,34 @@ final class HostedWorkerReleaseBuilder {
             }
         }
 
-        if (matchingPackages.isEmpty()) {
-            throw new IllegalArgumentException(
-                "Worker archive is missing " + CONTRACT_ENTRY + " at archive root or inside any nested JAR");
+        String resolvedPackagePath;
+        if (explicitPackagePath != null) {
+            resolvedPackagePath = explicitPackagePath;
+        } else {
+            if (truthMatches.isEmpty()) {
+                throw new IllegalArgumentException(
+                    "Worker archive is missing " + CONTRACT_ENTRY + " at archive root or inside any nested JAR");
+            }
+            if (truthMatches.size() > 1) {
+                throw new IllegalArgumentException(
+                    "Ambiguous compiled truth: " + CONTRACT_ENTRY + " found in multiple packages: "
+                        + truthMatches + ". Provide --release with an explicit deployment entry packagePath.");
+            }
+            resolvedPackagePath = truthMatches.getFirst();
         }
-        if (matchingPackages.size() > 1) {
-            throw new IllegalArgumentException(
-                "Ambiguous compiled truth: " + CONTRACT_ENTRY + " found in multiple packages: "
-                    + matchingPackages + ". Provide --release with an explicit deployment entry packagePath.");
-        }
-        return new DiscoveredCompiledTruth(matchingPackages.getFirst(), selectedFiles);
-    }
 
-    private static Map<String, byte[]> extractCompiledTruth(ZipFile zip, String packagePath) throws IOException {
-        if (".".equals(packagePath)) {
-            return readCompiledTruthFromZip(zip);
+        if (entryMatches.isEmpty()) {
+            throw new IllegalArgumentException(
+                "Entry class " + entryClass + " was not found at worker archive root or inside lib/*.jar");
         }
-        ZipEntry nestedEntry = zip.getEntry(packagePath);
-        if (nestedEntry == null || nestedEntry.isDirectory()) {
-            throw new IllegalArgumentException("Declared packagePath JAR is absent from worker archive: " + packagePath);
+        if (entryMatches.size() > 1) {
+            throw new IllegalArgumentException(
+                "Entry class " + entryClass + " is shadowed across multiple locations: " + entryMatches);
         }
-        Path tempJar = extractBoundedTempJar(zip, nestedEntry);
-        try (ZipFile nestedZip = new ZipFile(tempJar.toFile())) {
-            validateZipSafety(nestedZip, packagePath);
-            return readCompiledTruthFromZip(nestedZip);
-        } finally {
-            Files.deleteIfExists(tempJar);
-        }
+        return new ArchivePackageInspection(
+            resolvedPackagePath,
+            selectedTruthFiles == null ? Map.of() : selectedTruthFiles,
+            entryMatches.getFirst());
     }
 
     private static Map<String, byte[]> readCompiledTruthFromZip(ZipFile zip) throws IOException {
@@ -493,57 +543,6 @@ final class HostedWorkerReleaseBuilder {
             throw new IllegalArgumentException(
                 "Supplied --contract does not match " + CONTRACT_ENTRY + " inside worker archive");
         }
-    }
-
-    private static String locateEntryClassPackage(ZipFile zip, String entryClass) throws IOException {
-        String classResource = entryClass.replace('.', '/') + ".class";
-        List<String> matches = new ArrayList<>();
-
-        ZipEntry rootEntry = zip.getEntry(classResource);
-        if (rootEntry != null && !rootEntry.isDirectory()) {
-            matches.add(".");
-        }
-
-        List<String> libJars = new ArrayList<>();
-        Enumeration<? extends ZipEntry> entries = zip.entries();
-        while (entries.hasMoreElements()) {
-            ZipEntry entry = entries.nextElement();
-            if (entry.isDirectory()) {
-                continue;
-            }
-            String name = entry.getName();
-            if (name.startsWith("lib/") && name.indexOf('/', 4) < 0 && name.endsWith(".jar")) {
-                libJars.add(name);
-            }
-        }
-        libJars.sort(String::compareTo);
-
-        for (String jarName : libJars) {
-            ZipEntry jarEntry = zip.getEntry(jarName);
-            if (jarEntry == null) {
-                continue;
-            }
-            Path tempJar = extractBoundedTempJar(zip, jarEntry);
-            try (ZipFile nestedZip = new ZipFile(tempJar.toFile())) {
-                validateZipSafety(nestedZip, jarName);
-                ZipEntry classEntry = nestedZip.getEntry(classResource);
-                if (classEntry != null && !classEntry.isDirectory()) {
-                    matches.add(jarName);
-                }
-            } finally {
-                Files.deleteIfExists(tempJar);
-            }
-        }
-
-        if (matches.isEmpty()) {
-            throw new IllegalArgumentException(
-                "Entry class " + entryClass + " was not found at worker archive root or inside lib/*.jar");
-        }
-        if (matches.size() > 1) {
-            throw new IllegalArgumentException(
-                "Entry class " + entryClass + " is shadowed across multiple locations: " + matches);
-        }
-        return matches.getFirst();
     }
 
     private static Path extractBoundedTempJar(ZipFile zip, ZipEntry jarEntry) throws IOException {
@@ -669,6 +668,11 @@ final class HostedWorkerReleaseBuilder {
                     compiledTruthArtifactId = artifactId;
                 }
             } else if (candidate.uri() != null && candidate.uri().startsWith("s3://")) {
+                try {
+                    DeploymentEngine.validateS3ArtifactUri(candidate.artifactId(), candidate.uri());
+                } catch (ReleaseVerificationException invalid) {
+                    throw new IllegalArgumentException(invalid.getMessage(), invalid);
+                }
                 preservedS3Uris.put(candidate.artifactId(), candidate.uri());
                 artifacts.add(new PipelineReleaseArtifactDescriptor(
                     candidate.artifactId(),

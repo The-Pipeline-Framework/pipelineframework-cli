@@ -307,6 +307,14 @@ final class CloudTarget implements DeploymentTarget {
             return "";
         }
         try {
+            if (trimmed.startsWith("//")) {
+                URI authorityUri = URI.create(configuration.endpoint().getScheme() + ":" + trimmed);
+                if (authorityUri.getRawAuthority() == null || authorityUri.getRawAuthority().isBlank()) {
+                    return "";
+                }
+                CloudTargetConfiguration.validateEndpointUri(authorityUri, "TPF Cloud live URL");
+                return authorityUri.toASCIIString();
+            }
             URI parsed = URI.create(trimmed);
             String scheme = parsed.getScheme();
             if (scheme != null) {

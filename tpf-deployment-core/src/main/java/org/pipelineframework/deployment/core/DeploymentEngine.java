@@ -158,17 +158,33 @@ public final class DeploymentEngine {
     ) throws Exception {
         EnvironmentConfiguration environment = configuration.environments().get(environmentName);
         if (environment == null) throw new IllegalArgumentException("Unknown environment " + environmentName);
-        Path normalizedRelease = Objects.requireNonNull(release, "release").toAbsolutePath().normalize();
-        if (Files.isRegularFile(normalizedRelease)) {
-            byte[] rawBytes = Files.readAllBytes(normalizedRelease);
-            PipelineReleaseDescriptor rawDescriptor = tryParseDescriptor(rawBytes);
-            if (rawDescriptor != null && usesS3Artifacts(rawDescriptor)) {
-                return deployCloudRelease(environmentName, rawBytes, workspace, configuration, null);
-            }
+        LoadedRelease loaded = loadRelease(release, environment);
+        return deploy(environmentName, loaded, workspace, configuration);
+    }
+
+    public DeploymentResult deploy(
+        String environmentName,
+        LoadedRelease loadedRelease,
+        Path workspace,
+        DeploymentConfiguration configuration
+    ) throws Exception {
+        Objects.requireNonNull(loadedRelease, "loadedRelease");
+        EnvironmentConfiguration environment = configuration.environments().get(environmentName);
+        if (environment == null) throw new IllegalArgumentException("Unknown environment " + environmentName);
+        if (usesS3Artifacts(loadedRelease.descriptor())) {
+            return deployCloudRelease(environmentName, loadedRelease.originalBytes(), workspace, configuration, null);
         }
         var profile = configuration.resolverProfiles().get(environment.resolverProfile());
-        VerifiedRelease verified = verify(normalizedRelease, workspace.resolve("verification"), profile);
-        return executeLifecycle(environmentName, environment, verified);
+        Path verificationWorkspace = workspace.resolve("verification");
+        Files.createDirectories(verificationWorkspace);
+        Path descriptorSnapshot = Files.createTempFile(verificationWorkspace, "release-descriptor-", ".json");
+        try {
+            Files.write(descriptorSnapshot, loadedRelease.originalBytes());
+            VerifiedRelease verified = verify(descriptorSnapshot, verificationWorkspace, profile);
+            return executeLifecycle(environmentName, environment, verified);
+        } finally {
+            Files.deleteIfExists(descriptorSnapshot);
+        }
     }
 
     public DeploymentResult deployCloudRelease(
@@ -237,7 +253,7 @@ public final class DeploymentEngine {
         }
     }
 
-    private static void validateS3ArtifactUri(String artifactId, String uriText) throws ReleaseVerificationException {
+    public static void validateS3ArtifactUri(String artifactId, String uriText) throws ReleaseVerificationException {
         String label = (artifactId == null || artifactId.isBlank()) ? "<unnamed>" : artifactId;
         if (uriText == null || !uriText.startsWith("s3://")) {
             throw new ReleaseVerificationException(

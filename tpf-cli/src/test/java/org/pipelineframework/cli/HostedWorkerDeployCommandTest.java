@@ -683,6 +683,46 @@ class HostedWorkerDeployCommandTest {
                 "--write-release", templateSymlink.toString(),
                 "--config", config.toString());
             assertTrue(errSymlink.contains("must not overwrite --release"), errSymlink);
+
+            String errConfig = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(),
+                "--write-release", config.toString(),
+                "--config", config.toString());
+            assertTrue(errConfig.contains("must not overwrite --config"), errConfig);
+
+            Path contractFile = temporaryDirectory.resolve("samefile-contract.json");
+            Files.write(contractFile, PipelineJson.mapper().writeValueAsBytes(contract));
+            String errContract = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(),
+                "--contract", contractFile.toString(),
+                "--write-release", contractFile.toString(),
+                "--config", config.toString());
+            assertTrue(errContract.contains("must not overwrite --contract"), errContract);
+
+            // Retained s3:// URI with disallowed query parameter in template fails pre-flight before any upload
+            String workerDigest = CloudArtifactUploader.digestFile(workerZip).artifactDigest();
+            PipelineReleaseDescriptor badRetainedS3 = new PipelineReleaseDescriptor(
+                2, contract.pipelineId(), contract.contractVersion(), "1.0.0", "orders-worker",
+                List.of(
+                    new PipelineReleaseArtifactDescriptor("orders-worker", "lambda-zip",
+                        workerZip.toUri().toASCIIString(), workerDigest, List.of("ProcessOrder"), List.of("local")),
+                    new PipelineReleaseArtifactDescriptor("helper-s3", "jar",
+                        "s3://tpf-bucket/tpf/releases/p1/helper.jar?foo=bar", "sha256:" + "3".repeat(64),
+                        List.of(), List.of())),
+                new PipelineReleaseDeployment(
+                    HostedWorkerReleaseBuilder.HOSTED_REST_WORKER_PROFILE,
+                    List.of(new PipelineReleaseDeployment.Entry(
+                        "orders-worker", "orders-worker", "orders-worker", ".",
+                        HostedWorkerReleaseBuilder.DEFAULT_ENTRY_CLASS,
+                        HostedWorkerReleaseBuilder.HOSTED_REST_WORKER_TRIGGER, List.of(), LAMBDA_HANDLER_JAR)),
+                    List.of(), null));
+            Path badRetainedTemplate = temporaryDirectory.resolve("bad-retained-s3.json");
+            Files.write(badRetainedTemplate, PipelineJson.mapper().writeValueAsBytes(badRetainedS3));
+            String errRetainedS3 = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(),
+                "--release", badRetainedTemplate.toString(),
+                "--config", config.toString());
+            assertTrue(errRetainedS3.contains("Unsupported query string in s3:// URI"), errRetainedS3);
             assertEquals(0, httpCalls.get());
         } finally {
             server.stop(0);

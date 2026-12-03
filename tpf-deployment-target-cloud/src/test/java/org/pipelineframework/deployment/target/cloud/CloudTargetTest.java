@@ -629,6 +629,44 @@ class CloudTargetTest {
         }
     }
 
+    @Test
+    void resolveLiveUrlsValidatesSchemeRelativeAuthorityWithoutJoiningEndpointPath() throws Exception {
+        byte[] descriptorBytes = "{\"schemaVersion\":2}".getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/deployments", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] response = ("""
+                {
+                  "deploymentId": "dep-auth",
+                  "status": "ACTIVATED",
+                  "activationId": "act-auth",
+                  "executionApiPath": "//127.0.0.1:%d/live/runs?deploymentId=dep-auth",
+                  "consoleExecutionPath": "//evil.example.test/console"
+                }
+                """.formatted(port)).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            CloudTarget target = new CloudTarget(
+                new CloudTargetConfiguration(
+                    URI.create("http://127.0.0.1:" + port),
+                    "acme", "orders", "staging", "TPF_HOSTED", "cloud"),
+                new DeploymentServices(ref -> Optional.of(new Credential.Bearer("secret"))));
+            var plan = target.plan(verified(descriptorBytes), new DeploymentRequest("staging", "k-auth"));
+            var result = target.activate(plan, target.verifyRuntime(plan, target.materialize(plan, target.register(plan))));
+            assertEquals(DeploymentStatus.ACTIVATED, result.status());
+            assertEquals("http://127.0.0.1:" + port + "/live/runs?deploymentId=dep-auth", result.executionApiUrl());
+            // Non-loopback HTTP authority //evil.example.test/console is omitted rather than joined onto endpoint path
+            assertEquals("", result.consoleExecutionUrl());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static CloudTargetConfiguration configuration(URI endpoint) {
         return new CloudTargetConfiguration(
             endpoint, "example", "payments", "staging", "CUSTOMER_MANAGED", "cloud");

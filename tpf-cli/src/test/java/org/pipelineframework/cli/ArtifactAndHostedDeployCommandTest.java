@@ -305,6 +305,24 @@ class ArtifactAndHostedDeployCommandTest {
             DeploymentException.class,
             () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedWithDifferentVersion, declaredPinned));
 
+        // Equivalent percent-escape hex casing (%2f vs %2F) matches while preserving key/version case sensitivity
+        var declaredLowerEscape = new PipelineReleaseArtifactDescriptor(
+            "work-and-recovery", "lambda-zip",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip?versionId=v1%2fab",
+            digest, List.of(), List.of());
+        var uploadedUpperEscape = new CloudArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1/ab", digest, 100);
+        var uploadedDifferentCaseValue = new CloudArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1/AB", digest, 100);
+        DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedUpperEscape, declaredLowerEscape);
+        assertThrows(
+            DeploymentException.class,
+            () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedDifferentCaseValue, declaredLowerEscape));
+
         DeploymentException uriMismatch = assertThrows(
             DeploymentException.class,
             () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(wrongBucket, declaredUnversioned));
