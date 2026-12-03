@@ -1487,13 +1487,50 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             .or(() -> optionalString(bindingCfg.get("systemPrompt")));
         Optional<String> promptField = optionalString(opCfg.get("promptField"))
             .or(() -> optionalString(bindingCfg.get("promptField")));
+        Optional<String> promptPath = optionalString(opCfg.get("promptPath"))
+            .or(() -> optionalString(bindingCfg.get("promptPath")));
+        Map<String, String> carryFields = parseCarryFields(opCfg.get("carryFields"));
+        if (carryFields.isEmpty()) {
+            carryFields = parseCarryFields(bindingCfg.get("carryFields"));
+        }
         Optional<Double> temperature = optionalDouble(opCfg.get("temperature"))
             .or(() -> optionalDouble(bindingCfg.get("temperature")));
         Optional<Integer> maxTokens = optionalPositiveInt(opCfg.get("maxTokens"))
             .or(() -> optionalPositiveInt(bindingCfg.get("maxTokens")));
         return new DevLlmQueryConnector.OperationSpec(
             stepId, operationId, majorVersion, inputType, outputType,
-            model, systemPrompt, promptField, temperature, maxTokens);
+            model, systemPrompt, promptField, promptPath, carryFields, temperature, maxTokens);
+    }
+
+    private static Map<String, String> parseCarryFields(Object raw) {
+        if (raw == null) {
+            return Map.of();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        if (raw instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    String key = entry.getKey().toString().trim();
+                    String path = entry.getValue().toString().trim();
+                    if (!key.isEmpty() && !path.isEmpty()) {
+                        out.put(key, path);
+                    }
+                }
+            }
+            return Map.copyOf(out);
+        }
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null) {
+                    String name = item.toString().trim();
+                    if (!name.isEmpty()) {
+                        out.put(name, name);
+                    }
+                }
+            }
+            return Map.copyOf(out);
+        }
+        throw new IllegalArgumentException("llm.query config.carryFields must be a map or list of field names");
     }
 
     private static EmbeddingBindingSpec parseEmbeddingBindingSpec(

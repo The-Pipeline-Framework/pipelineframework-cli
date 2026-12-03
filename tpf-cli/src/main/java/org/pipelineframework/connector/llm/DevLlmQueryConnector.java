@@ -125,6 +125,8 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
         Optional<String> model,
         Optional<String> systemPrompt,
         Optional<String> promptField,
+        Optional<String> promptPath,
+        Map<String, String> carryFields,
         Optional<Double> temperature,
         Optional<Integer> maxTokens
     ) {
@@ -144,6 +146,18 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             model = Objects.requireNonNull(model, "model must not be null").filter(v -> !v.isBlank());
             systemPrompt = Objects.requireNonNull(systemPrompt, "systemPrompt must not be null").filter(v -> !v.isBlank());
             promptField = Objects.requireNonNull(promptField, "promptField must not be null").filter(v -> !v.isBlank());
+            promptPath = Objects.requireNonNull(promptPath, "promptPath must not be null").filter(v -> !v.isBlank());
+            Objects.requireNonNull(carryFields, "carryFields must not be null");
+            Map<String, String> normalizedCarry = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : carryFields.entrySet()) {
+                String outField = Objects.requireNonNull(entry.getKey(), "carryFields key must not be null").trim();
+                String inPath = Objects.requireNonNull(entry.getValue(), "carryFields value must not be null").trim();
+                if (outField.isEmpty() || inPath.isEmpty()) {
+                    throw new IllegalArgumentException("carryFields entries must have non-blank keys and source paths");
+                }
+                normalizedCarry.put(outField, inPath);
+            }
+            carryFields = Map.copyOf(normalizedCarry);
             temperature = Objects.requireNonNull(temperature, "temperature must not be null");
             maxTokens = Objects.requireNonNull(maxTokens, "maxTokens must not be null");
         }
@@ -220,7 +234,7 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
 
         JsonNode outputSchema;
         try {
-            outputSchema = JSON.readTree(catalogue.schema(spec.outputType()));
+            outputSchema = JSON.readTree(catalogue.schema(spec.outputType(), spec.carryFields().keySet()));
         } catch (RuntimeException e) {
             return new QueryOutcome.TerminalFailure<>("llm-schema-error: " + e.getMessage());
         }
@@ -228,7 +242,12 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
         String systemPrompt = spec.systemPrompt()
             .or(() -> optionalInputText(input, "systemPrompt"))
             .orElse("");
-        String userPrompt = buildUserPrompt(spec, input);
+        String userPrompt;
+        try {
+            userPrompt = buildUserPrompt(spec, input);
+        } catch (IllegalArgumentException missingPrompt) {
+            return new QueryOutcome.TerminalFailure<>("llm-prompt-path-missing: " + missingPrompt.getMessage());
+        }
 
         URI endpoint;
         try {
@@ -288,6 +307,21 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             return new QueryOutcome.TerminalFailure<>("llm-empty-or-unparseable-output");
         }
         JsonNode candidate = extracted.orElseThrow();
+        if (!spec.carryFields().isEmpty()) {
+            if (!(candidate instanceof ObjectNode candidateObj)) {
+                return new QueryOutcome.TerminalFailure<>("llm-non-object-output-for-carry-fields");
+            }
+            ObjectNode merged = candidateObj.deepCopy();
+            for (Map.Entry<String, String> entry : spec.carryFields().entrySet()) {
+                Optional<JsonNode> trusted = resolvePath(input, entry.getValue());
+                if (trusted.isEmpty()) {
+                    return new QueryOutcome.TerminalFailure<>(
+                        "llm-carry-field-missing: input path '" + entry.getValue() + "' not found");
+                }
+                merged.set(entry.getKey(), trusted.orElseThrow().deepCopy());
+            }
+            candidate = merged;
+        }
         try {
             candidate = DevConnectorHttp.validateCanonical(catalogue, spec.outputType(), candidate);
         } catch (RuntimeException violation) {
@@ -333,6 +367,12 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
     }
 
     private static String buildUserPrompt(OperationSpec spec, JsonNode input) {
+        if (spec.promptPath().isPresent()) {
+            String path = spec.promptPath().orElseThrow();
+            JsonNode selected = resolvePath(input, path)
+                .orElseThrow(() -> new IllegalArgumentException("Input path '" + path + "' not found"));
+            return selected.isString() ? selected.asString() : JSON.writeValueAsString(selected);
+        }
         if (spec.promptField().isPresent()) {
             Optional<String> explicit = optionalInputText(input, spec.promptField().orElseThrow());
             if (explicit.isPresent()) {
@@ -347,6 +387,23 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             }
         }
         return JSON.writeValueAsString(input);
+    }
+
+    private static Optional<JsonNode> resolvePath(JsonNode root, String dotPath) {
+        if (".".equals(dotPath)) {
+            return Optional.of(root);
+        }
+        JsonNode current = root;
+        for (String segment : dotPath.split("\\.")) {
+            if (segment.isBlank()) {
+                return Optional.empty();
+            }
+            if (!current.isObject() || !current.has(segment)) {
+                return Optional.empty();
+            }
+            current = current.path(segment);
+        }
+        return Optional.of(current);
     }
 
     private static Optional<String> optionalInputText(JsonNode input, String field) {
