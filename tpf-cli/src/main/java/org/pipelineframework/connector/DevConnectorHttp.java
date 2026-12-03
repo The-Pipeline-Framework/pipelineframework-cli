@@ -7,8 +7,10 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -16,7 +18,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -34,7 +39,10 @@ public final class DevConnectorHttp {
     private DevConnectorHttp() {
     }
 
-    /** Sends an HTTP request while cancelling reception immediately if the response exceeds {@code maxResponseBytes}. */
+    /**
+     * Sends an HTTP request while enforcing both {@code maxResponseBytes} and the request timeout
+     * across the entire response body transfer, cancelling the exchange if the deadline expires.
+     */
     public static HttpResponse<byte[]> sendBounded(
         HttpClient client,
         HttpRequest request,
@@ -45,13 +53,52 @@ public final class DevConnectorHttp {
         if (maxResponseBytes <= 0) {
             throw new IllegalArgumentException("maxResponseBytes must be positive");
         }
-        return client.send(request, info -> new BoundedBytesBodySubscriber(maxResponseBytes));
+        CompletableFuture<HttpResponse<byte[]>> future = client.sendAsync(
+            request, info -> new BoundedBytesBodySubscriber(maxResponseBytes));
+        try {
+            Optional<Duration> timeout = request.timeout();
+            if (timeout.isPresent()) {
+                long nanos = Math.max(1L, timeout.orElseThrow().toNanos());
+                return future.get(nanos, TimeUnit.NANOSECONDS);
+            }
+            return future.get();
+        } catch (TimeoutException expired) {
+            future.cancel(true);
+            HttpTimeoutException timeoutException = new HttpTimeoutException("Connector HTTP response timed out");
+            timeoutException.initCause(expired);
+            throw timeoutException;
+        } catch (InterruptedException interrupted) {
+            future.cancel(true);
+            throw interrupted;
+        } catch (ExecutionException exec) {
+            Throwable cause = exec.getCause();
+            if (cause instanceof HttpTimeoutException timeout) {
+                throw timeout;
+            }
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IOException("Connector HTTP request failed", cause);
+        }
     }
 
-    /** Resolves a relative segment path onto {@code baseUri}, preserving any existing path prefix. */
+    /**
+     * Resolves a relative segment path onto {@code baseUri}, preserving any existing path prefix
+     * and rejecting base URIs with query strings or fragments.
+     */
     public static URI resolvePath(URI baseUri, String relativePath) {
         Objects.requireNonNull(baseUri, "baseUri must not be null");
         Objects.requireNonNull(relativePath, "relativePath must not be null");
+        if (baseUri.getRawQuery() != null || baseUri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                "Connector baseUri must not contain a query string or fragment: " + baseUri);
+        }
         String base = baseUri.toString();
         String rel = relativePath.startsWith("/") ? relativePath.substring(1) : relativePath;
         if (rel.isEmpty()) {
@@ -159,7 +206,7 @@ public final class DevConnectorHttp {
             }
             for (ByteBuffer buf : items) {
                 int remaining = buf.remaining();
-                if (totalBytes + remaining > maxBytes) {
+                if (remaining > maxBytes - totalBytes) {
                     Flow.Subscription sub = this.subscription;
                     if (sub != null) {
                         sub.cancel();

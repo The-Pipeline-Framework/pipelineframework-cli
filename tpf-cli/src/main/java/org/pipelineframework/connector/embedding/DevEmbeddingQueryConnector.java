@@ -183,9 +183,10 @@ public final class DevEmbeddingQueryConnector implements ConnectorProvider<DevEm
         return CompletableFuture.completedStage(null);
     }
 
-    private CompletionStage<Connection> resolveConnection(ConnectorExecutionContext execCtx) {
-        ActiveBinding binding = activeBinding.get().orElseThrow(() ->
-            new IllegalStateException("embedding.query connector binding is not active"));
+    private CompletionStage<Connection> resolveConnection(
+        ActiveBinding binding,
+        ConnectorExecutionContext execCtx
+    ) {
         ConnectionResolver resolver = binding.context().connectionResolver().orElseThrow(() ->
             new ConnectionResolutionException("No host ConnectionResolver configured for embedding.query"));
         return resolver.resolve(new ConnectionResolutionRequest<>(
@@ -216,14 +217,28 @@ public final class DevEmbeddingQueryConnector implements ConnectorProvider<DevEm
             return new QueryOutcome.TerminalFailure<>("embedding-missing-model: configure config.model");
         }
 
+        URI endpoint;
+        try {
+            endpoint = resolveEndpoint(conn.baseUri(), conn.protocol());
+        } catch (IllegalArgumentException invalidUri) {
+            return new QueryOutcome.TerminalFailure<>("embedding-invalid-endpoint: " + invalidUri.getMessage());
+        }
+        boolean legacyOllamaEmbeddings = conn.protocol() == Protocol.OLLAMA
+            && Optional.ofNullable(endpoint.getPath()).orElse("").endsWith("/api/embeddings");
+
         ObjectNode requestJson = JSON.createObjectNode();
         requestJson.put("model", model);
-        requestJson.put("input", text);
-        if (conn.protocol() == Protocol.OPENAI) {
+        if (legacyOllamaEmbeddings) {
+            if (spec.dimensions().isPresent()) {
+                return new QueryOutcome.TerminalFailure<>(
+                    "embedding-dimensions-unsupported: Ollama /api/embeddings does not support dimensions");
+            }
+            requestJson.put("prompt", text);
+        } else {
+            requestJson.put("input", text);
             spec.dimensions().ifPresent(d -> requestJson.put("dimensions", d));
         }
 
-        URI endpoint = resolveEndpoint(conn.baseUri(), conn.protocol());
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(endpoint)
             .timeout(conn.requestTimeout())
             .header("Content-Type", "application/json")
@@ -392,7 +407,7 @@ public final class DevEmbeddingQueryConnector implements ConnectorProvider<DevEm
             CompiledEmbeddingSpec compiled = invocation.executionContext().stepId()
                 .map(byStepId::get)
                 .orElse(fallback);
-            return resolveConnection(invocation.executionContext()).thenApplyAsync(
+            return resolveConnection(binding, invocation.executionContext()).thenApplyAsync(
                 conn -> invoke(conn, compiled.spec(), compiled.outputFields(), invocation.input()),
                 binding.context().executor());
         }

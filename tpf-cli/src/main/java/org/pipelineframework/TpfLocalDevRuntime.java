@@ -602,7 +602,10 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 && (!existing.baseUri().equals(spec.baseUri())
                     || existing.protocol() != spec.protocol()
                     || !existing.apiKey().equals(spec.apiKey())
-                    || !existing.defaultModel().equals(spec.defaultModel()))) {
+                    || !existing.defaultModel().equals(spec.defaultModel())
+                    || !existing.requestTimeout().equals(spec.requestTimeout())
+                    || existing.maxResponseBytes() != spec.maxResponseBytes()
+                    || !existing.anthropicVersion().equals(spec.anthropicVersion()))) {
                 throw new IllegalArgumentException(
                     "Conflicting llm.query configuration for connection '" + spec.connectionRef()
                         + "' across bindings '" + existing.bindingName().value()
@@ -616,7 +619,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 && (!existing.baseUri().equals(spec.baseUri())
                     || existing.protocol() != spec.protocol()
                     || !existing.apiKey().equals(spec.apiKey())
-                    || !existing.defaultModel().equals(spec.defaultModel()))) {
+                    || !existing.defaultModel().equals(spec.defaultModel())
+                    || !existing.requestTimeout().equals(spec.requestTimeout())
+                    || existing.maxResponseBytes() != spec.maxResponseBytes())) {
                 throw new IllegalArgumentException(
                     "Conflicting embedding.query configuration for connection '" + spec.connectionRef()
                         + "' across bindings '" + existing.bindingName().value()
@@ -630,7 +635,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 && (!existing.endpointUri().equals(spec.endpointUri())
                     || !existing.bearerToken().equals(spec.bearerToken())
                     || !existing.apiKeyHeader().equals(spec.apiKeyHeader())
-                    || !existing.apiKey().equals(spec.apiKey()))) {
+                    || !existing.apiKey().equals(spec.apiKey())
+                    || !existing.requestTimeout().equals(spec.requestTimeout())
+                    || existing.maxResponseBytes() != spec.maxResponseBytes())) {
                 throw new IllegalArgumentException(
                     "Conflicting graphql configuration for connection '" + spec.connectionRef()
                         + "' across bindings '" + existing.bindingName().value()
@@ -643,7 +650,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             if (existing != null
                 && (!existing.baseUri().equals(spec.baseUri())
                     || !existing.userId().equals(spec.userId())
-                    || !existing.bearerToken().equals(spec.bearerToken()))) {
+                    || !existing.bearerToken().equals(spec.bearerToken())
+                    || !existing.requestTimeout().equals(spec.requestTimeout())
+                    || existing.maxResponseBytes() != spec.maxResponseBytes())) {
                 throw new IllegalArgumentException(
                     "Conflicting google.gmail configuration for connection '" + spec.connectionRef()
                         + "' across bindings '" + existing.bindingName().value()
@@ -1347,9 +1356,12 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             case OLLAMA -> "http://127.0.0.1:11434";
             case ANTHROPIC -> "https://api.anthropic.com/v1";
         };
-        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
-            .or(() -> optionalString(cfg.get("endpointUri")))
-            .orElse(defaultUri));
+        URI baseUri = requireBaseUriWithoutQueryOrFragment(
+            URI.create(optionalString(cfg.get("baseUri"))
+                .or(() -> optionalString(cfg.get("endpointUri")))
+                .orElse(defaultUri)),
+            bindingName,
+            "llm.query");
         String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
         Optional<String> apiKey = resolveSecret(cfg, connectorSecrets, "apiKeySecret", "bearerTokenSecret", "apiKey")
             .or(() -> optionalString(cfg.get("bearerToken")));
@@ -1398,9 +1410,12 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         String defaultUri = protocol == DevEmbeddingQueryConnector.Protocol.OLLAMA
             ? "http://127.0.0.1:11434"
             : "https://api.openai.com/v1";
-        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
-            .or(() -> optionalString(cfg.get("endpointUri")))
-            .orElse(defaultUri));
+        URI baseUri = requireBaseUriWithoutQueryOrFragment(
+            URI.create(optionalString(cfg.get("baseUri"))
+                .or(() -> optionalString(cfg.get("endpointUri")))
+                .orElse(defaultUri)),
+            bindingName,
+            "embedding.query");
         String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
         Optional<String> apiKey = resolveSecret(cfg, connectorSecrets, "apiKeySecret", "bearerTokenSecret", "apiKey")
             .or(() -> optionalString(cfg.get("bearerToken")));
@@ -1491,9 +1506,12 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         Map<String, Object> cfg,
         Map<String, String> connectorSecrets
     ) {
-        URI baseUri = URI.create(optionalString(cfg.get("baseUri"))
-            .or(() -> optionalString(cfg.get("endpointUri")))
-            .orElse(DevGmailQueryConnector.DEFAULT_BASE_URI.toString()));
+        URI baseUri = requireBaseUriWithoutQueryOrFragment(
+            URI.create(optionalString(cfg.get("baseUri"))
+                .or(() -> optionalString(cfg.get("endpointUri")))
+                .orElse(DevGmailQueryConnector.DEFAULT_BASE_URI.toString())),
+            bindingName,
+            "google.gmail");
         String connectionRef = optionalString(cfg.get("connection")).orElse(bindingName);
         String userId = optionalString(cfg.get("userId")).orElse(DevGmailQueryConnector.DEFAULT_USER_ID);
         Optional<String> bearerToken = resolveSecret(
@@ -1520,6 +1538,15 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             .or(() -> optionalString(bindingCfg.get("format")));
         return new DevGmailQueryConnector.OperationSpec(
             stepId, operationId, majorVersion, inputType, outputType, defaultMaxResults, defaultFormat);
+    }
+
+    private static URI requireBaseUriWithoutQueryOrFragment(URI uri, String bindingName, String provider) {
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                provider + " binding '" + bindingName
+                    + "' config.baseUri must not contain a query string or fragment: " + uri);
+        }
+        return uri;
     }
 
     private static Optional<Integer> optionalPositiveInt(Object raw) {

@@ -189,9 +189,10 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
         return CompletableFuture.completedStage(null);
     }
 
-    private CompletionStage<Connection> resolveConnection(ConnectorExecutionContext execCtx) {
-        ActiveBinding binding = activeBinding.get().orElseThrow(() ->
-            new IllegalStateException("graphql connector binding is not active"));
+    private CompletionStage<Connection> resolveConnection(
+        ActiveBinding binding,
+        ConnectorExecutionContext execCtx
+    ) {
         ConnectionResolver resolver = binding.context().connectionResolver().orElseThrow(() ->
             new ConnectionResolutionException("No host ConnectionResolver configured for graphql"));
         return resolver.resolve(new ConnectionResolutionRequest<>(
@@ -213,21 +214,39 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
             return CallResult.terminal("graphql-invalid-input: " + invalid.getMessage());
         }
 
-        Optional<String> document = spec.document()
+        Optional<String> documentOpt = spec.document()
             .or(() -> optionalText(input, "query"))
             .or(() -> optionalText(input, "document"));
-        if (document.isEmpty()) {
+        if (documentOpt.isEmpty()) {
             return CallResult.terminal("graphql-missing-document");
+        }
+        String document = documentOpt.orElseThrow();
+        Optional<String> operationName = spec.operationName()
+            .or(() -> optionalText(input, "operationName"));
+
+        Optional<String> selectedOperationKind = identifyOperationKind(document, operationName);
+        if (selectedOperationKind.isEmpty()) {
+            return CallResult.terminal("graphql-invalid-operation-document");
+        }
+        String expectedKind = spec.kind() == ConnectorOperationKind.QUERY ? "query" : "mutation";
+        if (!expectedKind.equals(selectedOperationKind.orElseThrow())) {
+            return CallResult.terminal(
+                "graphql-operation-kind-mismatch: expected " + expectedKind
+                    + " but document selects " + selectedOperationKind.orElseThrow());
         }
 
         ObjectNode requestJson = JSON.createObjectNode();
-        requestJson.put("query", document.orElseThrow());
-        spec.operationName()
-            .or(() -> optionalText(input, "operationName"))
-            .ifPresent(name -> requestJson.put("operationName", name));
-        Optional<JsonNode> variables = resolveVariables(spec, input);
+        requestJson.put("query", document);
+        operationName.ifPresent(name -> requestJson.put("operationName", name));
+        Optional<JsonNode> variables;
+        try {
+            variables = resolveVariables(spec, input);
+        } catch (RuntimeException invalidVars) {
+            return CallResult.terminal("graphql-invalid-variables: " + invalidVars.getMessage());
+        }
         variables.ifPresent(vars -> requestJson.set("variables", vars));
 
+        boolean idempotencySent = dispatchIdentity.isPresent() && spec.idempotencyHeader().isPresent();
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(conn.endpointUri())
             .timeout(conn.requestTimeout())
             .header("Content-Type", "application/json")
@@ -237,7 +256,7 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
         if (conn.apiKeyHeader().isPresent() && conn.apiKey().isPresent()) {
             reqBuilder.header(conn.apiKeyHeader().orElseThrow(), conn.apiKey().orElseThrow());
         }
-        if (dispatchIdentity.isPresent() && spec.idempotencyHeader().isPresent()) {
+        if (idempotencySent) {
             reqBuilder.header(
                 spec.idempotencyHeader().orElseThrow(),
                 dispatchIdentity.orElseThrow());
@@ -252,9 +271,15 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
             if (DevConnectorHttp.findCause(io, DevConnectorHttp.ResponseTooLargeException.class).isPresent()) {
                 return CallResult.terminal("graphql-response-too-large");
             }
+            if (spec.kind() == ConnectorOperationKind.COMMAND && !idempotencySent) {
+                return CallResult.ambiguous("graphql-io-error");
+            }
             return CallResult.retryable("graphql-io-error");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            if (spec.kind() == ConnectorOperationKind.COMMAND && !idempotencySent) {
+                return CallResult.ambiguous("graphql-interrupted");
+            }
             return CallResult.retryable("graphql-interrupted");
         }
 
@@ -262,7 +287,16 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
         if (status == 401 || status == 403) {
             return CallResult.authRequired("graphql-http-" + status);
         }
-        if (status == 408 || status == 429 || status >= 500) {
+        if (status == 408 || status == 502 || status == 503 || status == 504) {
+            if (spec.kind() == ConnectorOperationKind.COMMAND && !idempotencySent) {
+                return CallResult.ambiguous("graphql-http-" + status);
+            }
+            return CallResult.retryable("graphql-http-" + status);
+        }
+        if (status == 429 || status >= 500) {
+            if (spec.kind() == ConnectorOperationKind.COMMAND && status >= 500 && !idempotencySent) {
+                return CallResult.ambiguous("graphql-http-" + status);
+            }
             return CallResult.retryable("graphql-http-" + status);
         }
         if (status < 200 || status >= 300) {
@@ -307,7 +341,14 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
                 if (text.isEmpty()) {
                     return Optional.empty();
                 }
-                return Optional.of(JSON.readTree(text));
+                JsonNode parsed = JSON.readTree(text);
+                if (!parsed.isObject()) {
+                    throw new IllegalArgumentException("GraphQL variables JSON must decode to an object");
+                }
+                return Optional.of(parsed);
+            }
+            if (!rawVars.isObject()) {
+                throw new IllegalArgumentException("GraphQL variables must be a JSON object");
             }
             return Optional.of(rawVars);
         }
@@ -316,6 +357,188 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
             return Optional.of(input);
         }
         return Optional.empty();
+    }
+
+    /**
+     * Identifies the executable operation kind ({@code query}, {@code mutation}, or
+     * {@code subscription}) selected by {@code document} and optional {@code operationName},
+     * scanning only top-level GraphQL executable definitions while skipping comments and strings.
+     */
+    static Optional<String> identifyOperationKind(String document, Optional<String> operationName) {
+        List<ParsedOperation> operations = new ArrayList<>();
+        int i = 0;
+        int len = document.length();
+        int braceDepth = 0;
+        int parenDepth = 0;
+        while (i < len) {
+            char c = document.charAt(i);
+            if (Character.isWhitespace(c) || c == ',') {
+                i++;
+                continue;
+            }
+            if (c == '#') {
+                while (i < len && document.charAt(i) != '\n' && document.charAt(i) != '\r') {
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"') {
+                i = skipGraphQlString(document, i);
+                continue;
+            }
+            if (c == '(') {
+                parenDepth++;
+                i++;
+                continue;
+            }
+            if (c == ')') {
+                parenDepth = Math.max(0, parenDepth - 1);
+                i++;
+                continue;
+            }
+            if (c == '{') {
+                if (braceDepth == 0 && parenDepth == 0) {
+                    operations.add(new ParsedOperation("query", Optional.empty()));
+                }
+                braceDepth++;
+                i++;
+                continue;
+            }
+            if (c == '}') {
+                braceDepth = Math.max(0, braceDepth - 1);
+                i++;
+                continue;
+            }
+            if (braceDepth == 0 && parenDepth == 0 && isNameStart(c)) {
+                int start = i;
+                while (i < len && isNamePart(document.charAt(i))) {
+                    i++;
+                }
+                String word = document.substring(start, i);
+                if ("query".equals(word) || "mutation".equals(word) || "subscription".equals(word)) {
+                    int next = skipIgnored(document, i);
+                    Optional<String> name = Optional.empty();
+                    if (next < len && isNameStart(document.charAt(next))) {
+                        int nameEnd = next;
+                        while (nameEnd < len && isNamePart(document.charAt(nameEnd))) {
+                            nameEnd++;
+                        }
+                        name = Optional.of(document.substring(next, nameEnd));
+                        i = nameEnd;
+                    }
+                    operations.add(new ParsedOperation(word, name));
+                    // Advance to opening selection set '{' so shorthand '{' handler doesn't double-count
+                    while (i < len) {
+                        char ch = document.charAt(i);
+                        if (ch == '#') {
+                            while (i < len && document.charAt(i) != '\n' && document.charAt(i) != '\r') {
+                                i++;
+                            }
+                        } else if (ch == '"') {
+                            i = skipGraphQlString(document, i);
+                        } else if (ch == '{') {
+                            braceDepth = 1;
+                            i++;
+                            break;
+                        } else {
+                            i++;
+                        }
+                    }
+                } else if ("fragment".equals(word)) {
+                    // Skip fragment header until its selection set '{'
+                    while (i < len) {
+                        char ch = document.charAt(i);
+                        if (ch == '#') {
+                            while (i < len && document.charAt(i) != '\n' && document.charAt(i) != '\r') {
+                                i++;
+                            }
+                        } else if (ch == '"') {
+                            i = skipGraphQlString(document, i);
+                        } else if (ch == '{') {
+                            braceDepth = 1;
+                            i++;
+                            break;
+                        } else {
+                            i++;
+                        }
+                    }
+                }
+                continue;
+            }
+            i++;
+        }
+
+        if (operations.isEmpty()) {
+            return Optional.empty();
+        }
+        if (operationName.isPresent()) {
+            String target = operationName.orElseThrow();
+            List<ParsedOperation> matches = operations.stream()
+                .filter(op -> op.name().map(target::equals).orElse(false))
+                .toList();
+            return matches.size() == 1 ? Optional.of(matches.getFirst().kind()) : Optional.empty();
+        }
+        return operations.size() == 1 ? Optional.of(operations.getFirst().kind()) : Optional.empty();
+    }
+
+    private static int skipIgnored(String s, int i) {
+        int len = s.length();
+        while (i < len) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || c == ',') {
+                i++;
+            } else if (c == '#') {
+                while (i < len && s.charAt(i) != '\n' && s.charAt(i) != '\r') {
+                    i++;
+                }
+            } else {
+                break;
+            }
+        }
+        return i;
+    }
+
+    private static int skipGraphQlString(String s, int start) {
+        int len = s.length();
+        if (start + 2 < len && s.charAt(start + 1) == '"' && s.charAt(start + 2) == '"') {
+            int i = start + 3;
+            while (i + 2 < len) {
+                if (s.charAt(i) == '\\' && i + 3 < len && s.charAt(i + 1) == '"'
+                    && s.charAt(i + 2) == '"' && s.charAt(i + 3) == '"') {
+                    i += 4;
+                    continue;
+                }
+                if (s.charAt(i) == '"' && s.charAt(i + 1) == '"' && s.charAt(i + 2) == '"') {
+                    return i + 3;
+                }
+                i++;
+            }
+            return len;
+        }
+        int i = start + 1;
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == '"') {
+                return i + 1;
+            }
+            i++;
+        }
+        return len;
+    }
+
+    private static boolean isNameStart(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    }
+
+    private static boolean isNamePart(char c) {
+        return isNameStart(c) || (c >= '0' && c <= '9');
+    }
+
+    private record ParsedOperation(String kind, Optional<String> name) {
     }
 
     private static JsonNode shapeOutput(
@@ -428,7 +651,7 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
             CompiledGraphQlSpec compiled = invocation.executionContext().stepId()
                 .map(byStepId::get)
                 .orElse(fallback);
-            return resolveConnection(invocation.executionContext()).thenApplyAsync(conn -> {
+            return resolveConnection(binding, invocation.executionContext()).thenApplyAsync(conn -> {
                 CallResult result = execute(
                     conn, compiled.spec(), compiled.outputFields(), compiled.dataFieldType(),
                     invocation.input(), Optional.empty());
@@ -487,7 +710,7 @@ public final class DevGraphQlConnector implements ConnectorProvider<DevGraphQlCo
                 .orElse(fallback);
             Optional<String> idemKey = invocation.dispatchIdentity()
                 .map(CommandDispatchIdentity::providerIdempotencyKey);
-            return resolveConnection(invocation.executionContext()).thenApplyAsync(conn -> {
+            return resolveConnection(binding, invocation.executionContext()).thenApplyAsync(conn -> {
                 CallResult result = execute(
                     conn, compiled.spec(), compiled.outputFields(), compiled.dataFieldType(),
                     invocation.input(), idemKey);

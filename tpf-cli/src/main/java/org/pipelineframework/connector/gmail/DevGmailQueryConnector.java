@@ -166,9 +166,10 @@ public final class DevGmailQueryConnector implements ConnectorProvider<DevGmailQ
         return CompletableFuture.completedStage(null);
     }
 
-    private CompletionStage<Connection> resolveConnection(ConnectorExecutionContext execCtx) {
-        ActiveBinding binding = activeBinding.get().orElseThrow(() ->
-            new IllegalStateException("google.gmail connector binding is not active"));
+    private CompletionStage<Connection> resolveConnection(
+        ActiveBinding binding,
+        ConnectorExecutionContext execCtx
+    ) {
         ConnectionResolver resolver = binding.context().connectionResolver().orElseThrow(() ->
             new ConnectionResolutionException("No host ConnectionResolver configured for google.gmail"));
         return resolver.resolve(new ConnectionResolutionRequest<>(
@@ -414,24 +415,56 @@ public final class DevGmailQueryConnector implements ConnectorProvider<DevGmailQ
     }
 
     private static String extractPlainTextBody(JsonNode payload) {
+        return findPlainTextBody(payload)
+            .or(() -> findAnyBodyFallback(payload))
+            .orElse("");
+    }
+
+    private static Optional<String> findPlainTextBody(JsonNode payload) {
         if (!payload.isObject()) {
-            return "";
+            return Optional.empty();
         }
-        String mimeType = payload.path("mimeType").asString("");
+        String mimeType = payload.path("mimeType").asString("").toLowerCase(Locale.ROOT);
         String directData = payload.path("body").path("data").asString("");
         if (!directData.isBlank() && (mimeType.isEmpty() || mimeType.startsWith("text/plain"))) {
-            return decodeBase64Url(directData);
+            String decoded = decodeBase64Url(directData);
+            if (!decoded.isEmpty()) {
+                return Optional.of(decoded);
+            }
         }
         JsonNode parts = payload.path("parts");
         if (parts.isArray()) {
             for (JsonNode part : parts) {
-                String found = extractPlainTextBody(part);
-                if (!found.isEmpty()) {
+                Optional<String> found = findPlainTextBody(part);
+                if (found.isPresent()) {
                     return found;
                 }
             }
         }
-        return directData.isBlank() ? "" : decodeBase64Url(directData);
+        return Optional.empty();
+    }
+
+    private static Optional<String> findAnyBodyFallback(JsonNode payload) {
+        if (!payload.isObject()) {
+            return Optional.empty();
+        }
+        String directData = payload.path("body").path("data").asString("");
+        if (!directData.isBlank()) {
+            String decoded = decodeBase64Url(directData);
+            if (!decoded.isEmpty()) {
+                return Optional.of(decoded);
+            }
+        }
+        JsonNode parts = payload.path("parts");
+        if (parts.isArray()) {
+            for (JsonNode part : parts) {
+                Optional<String> found = findAnyBodyFallback(part);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static String decodeBase64Url(String encoded) {
@@ -499,7 +532,7 @@ public final class DevGmailQueryConnector implements ConnectorProvider<DevGmailQ
             CompiledGmailSpec compiled = invocation.executionContext().stepId()
                 .map(byStepId::get)
                 .orElse(fallback);
-            return resolveConnection(invocation.executionContext()).thenApplyAsync(
+            return resolveConnection(binding, invocation.executionContext()).thenApplyAsync(
                 conn -> invoke(conn, compiled.spec(), compiled.outputFields(), invocation.input()),
                 binding.context().executor());
         }

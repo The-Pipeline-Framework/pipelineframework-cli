@@ -193,9 +193,10 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
         return CompletableFuture.completedStage(null);
     }
 
-    private CompletionStage<Connection> resolveConnection(ConnectorExecutionContext execCtx) {
-        ActiveBinding binding = activeBinding.get().orElseThrow(() ->
-            new IllegalStateException("llm.query connector binding is not active"));
+    private CompletionStage<Connection> resolveConnection(
+        ActiveBinding binding,
+        ConnectorExecutionContext execCtx
+    ) {
         ConnectionResolver resolver = binding.context().connectionResolver().orElseThrow(() ->
             new ConnectionResolutionException("No host ConnectionResolver configured for llm.query"));
         return resolver.resolve(new ConnectionResolutionRequest<>(
@@ -229,7 +230,12 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             .orElse("");
         String userPrompt = buildUserPrompt(spec, input);
 
-        URI endpoint = resolveEndpoint(conn.baseUri(), conn.protocol());
+        URI endpoint;
+        try {
+            endpoint = resolveEndpoint(conn.baseUri(), conn.protocol());
+        } catch (IllegalArgumentException invalidUri) {
+            return new QueryOutcome.TerminalFailure<>("llm-invalid-endpoint: " + invalidUri.getMessage());
+        }
         String requestBody;
         try {
             requestBody = buildRequestBody(conn, spec, model, systemPrompt, userPrompt, outputSchema);
@@ -527,7 +533,7 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             OperationSpec spec = invocation.executionContext().stepId()
                 .map(byStepId::get)
                 .orElse(fallbackSpec);
-            return resolveConnection(invocation.executionContext()).thenApplyAsync(
+            return resolveConnection(binding, invocation.executionContext()).thenApplyAsync(
                 conn -> invoke(conn, spec, invocation.input()),
                 binding.context().executor());
         }
