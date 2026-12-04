@@ -701,6 +701,199 @@ class Tier1ProtocolConnectorsTest {
     }
 
     @Test
+    void llmQueryCarryFieldsExcludesTrustedFieldsFromSchemaAndOverwritesForgery(@TempDir Path temp) throws Exception {
+        AtomicReference<JsonNode> llmReq = new AtomicReference<>();
+        try (TestHttpServer unusedFnHost = TestHttpServer.start(Map.of());
+            TestHttpServer llmServer = TestHttpServer.start(Map.of(
+                "/v1/chat/completions", ex -> {
+                    llmReq.set(JSON.readTree(ex.getRequestBody().readAllBytes()));
+                    // Model attempts to forge the trusted 'prepared' field; engine must overwrite it.
+                    sendJson(ex, 200, Map.of(
+                        "choices", List.of(Map.of(
+                            "message", Map.of(
+                                "role", "assistant",
+                                "content", "{\"prepared\":{\"jobId\":\"FORGED\"},\"tagline\":\"Crisp grind\"}")))));
+                }))) {
+
+            Path yaml = temp.resolve("carry.yaml");
+            Files.writeString(yaml, """
+                version: 3
+                appName: CarryFieldSuite
+                basePackage: org.example.carry
+                transport: LOCAL
+                platform: COMPUTE
+                connectors:
+                  script-llm:
+                    provider: llm.query
+                    version: 1
+                    config:
+                      protocol: openai
+                      baseUri: http://127.0.0.1:%d/v1
+                      model: gpt-4.1-mini
+                      promptPath: product
+                      carryFields:
+                        prepared: "."
+                types:
+                  Product:
+                    fields:
+                      - {name: title, type: string}
+                  Prepared:
+                    fields:
+                      - {name: jobId, type: string}
+                      - {name: product, type: Product}
+                  Scripted:
+                    fields:
+                      - {name: prepared, type: Prepared}
+                      - {name: tagline, type: string}
+                steps:
+                  - name: Write Tagline
+                    kind: query
+                    using: script-llm
+                    operation: decide
+                    operationVersion: 1
+                    cardinality: ONE_TO_ONE
+                    input: Prepared
+                    output: Scripted
+                """.formatted(llmServer.port()), StandardCharsets.UTF_8);
+
+            try (RunningDev runtime = startRuntime(
+                yaml, unusedFnHost.server(), temp.resolve("dev-state"), 0, Map.of())) {
+
+                JsonNode run = submitRun(runtime.baseUri(), "carry-key-1",
+                    Map.of("jobId", "trusted-job-42", "product", Map.of("title", "Burr Grinder")));
+                assertEquals("SUCCEEDED", run.path("status").asString(), run.toString());
+                assertEquals("Crisp grind", run.path("result").path("tagline").asString());
+                assertEquals("trusted-job-42", run.path("result").path("prepared").path("jobId").asString());
+                assertEquals("Burr Grinder", run.path("result").path("prepared").path("product").path("title").asString());
+
+                // Schema sent to LLM must exclude 'prepared' and include only 'tagline'
+                JsonNode schemaProps = llmReq.get().path("response_format").path("json_schema").path("schema").path("properties");
+                assertFalse(schemaProps.has("prepared"), "Trusted carryField must be excluded from model schema");
+                assertTrue(schemaProps.has("tagline"));
+                // User prompt must contain only the projected promptPath ('product'), not 'jobId'
+                String userMsg = llmReq.get().path("messages").path(0).path("content").asString();
+                assertTrue(userMsg.contains("Burr Grinder"), userMsg);
+                assertFalse(userMsg.contains("trusted-job-42"), userMsg);
+            }
+        }
+    }
+
+    @Test
+    void llmQueryRejectsTrailingEmptyPromptPathSegmentsAndHonorsEmptyOperationCarryFieldsOverride(@TempDir Path temp) throws Exception {
+        AtomicReference<JsonNode> llmReq = new AtomicReference<>();
+        try (TestHttpServer unusedFnHost = TestHttpServer.start(Map.of());
+            TestHttpServer llmServer = TestHttpServer.start(Map.of(
+                "/v1/chat/completions", ex -> {
+                    llmReq.set(JSON.readTree(ex.getRequestBody().readAllBytes()));
+                    sendJson(ex, 200, Map.of(
+                        "choices", List.of(Map.of(
+                            "message", Map.of(
+                                "role", "assistant",
+                                "content", "{\"tagline\":\"Fresh roast\"}")))));
+                }))) {
+
+            // 1) Operation-level empty carryFields ({}) must override a non-empty binding carryFields.
+            Path optOutYaml = temp.resolve("carry-opt-out.yaml");
+            Files.writeString(optOutYaml, """
+                version: 3
+                appName: CarryOptOutSuite
+                basePackage: org.example.carryoptout
+                transport: LOCAL
+                platform: COMPUTE
+                connectors:
+                  script-llm:
+                    provider: llm.query
+                    version: 1
+                    config:
+                      protocol: openai
+                      baseUri: http://127.0.0.1:%d/v1
+                      model: gpt-4.1-mini
+                      carryFields:
+                        requestId: requestId
+                      operations:
+                        decide:
+                          carryFields: {}
+                types:
+                  SimpleIn:
+                    fields:
+                      - {name: prompt, type: string}
+                  SimpleOut:
+                    fields:
+                      - {name: tagline, type: string}
+                steps:
+                  - name: Write Tagline
+                    kind: query
+                    using: script-llm
+                    operation: decide
+                    operationVersion: 1
+                    cardinality: ONE_TO_ONE
+                    input: SimpleIn
+                    output: SimpleOut
+                """.formatted(llmServer.port()), StandardCharsets.UTF_8);
+
+            try (RunningDev runtime = startRuntime(
+                optOutYaml, unusedFnHost.server(), temp.resolve("opt-out-state"), 0, Map.of())) {
+                JsonNode run = submitRun(runtime.baseUri(), "carry-opt-out-1",
+                    Map.of("prompt", "Write a coffee tagline"));
+                assertEquals("SUCCEEDED", run.path("status").asString(), run.toString());
+                assertEquals("Fresh roast", run.path("result").path("tagline").asString());
+                JsonNode schemaProps = llmReq.get().path("response_format").path("json_schema").path("schema").path("properties");
+                assertTrue(schemaProps.has("tagline"));
+            }
+
+            // 2) Trailing empty path segments (".." and "product.") must fail with llm-prompt-path-missing.
+            for (String invalidPath : List.of("..", "product.")) {
+                Path badPathYaml = temp.resolve("bad-path-" + invalidPath.replace('.', '_') + ".yaml");
+                Files.writeString(badPathYaml, """
+                    version: 3
+                    appName: BadPromptPathSuite
+                    basePackage: org.example.badpath
+                    transport: LOCAL
+                    platform: COMPUTE
+                    connectors:
+                      script-llm:
+                        provider: llm.query
+                        version: 1
+                        config:
+                          protocol: openai
+                          baseUri: http://127.0.0.1:%d/v1
+                          model: gpt-4.1-mini
+                          promptPath: "%s"
+                    types:
+                      Product:
+                        fields:
+                          - {name: title, type: string}
+                      Prepared:
+                        fields:
+                          - {name: jobId, type: string}
+                          - {name: product, type: Product}
+                      SimpleOut:
+                        fields:
+                          - {name: tagline, type: string}
+                    steps:
+                      - name: Write Tagline
+                        kind: query
+                        using: script-llm
+                        operation: decide
+                        operationVersion: 1
+                        cardinality: ONE_TO_ONE
+                        input: Prepared
+                        output: SimpleOut
+                    """.formatted(llmServer.port(), invalidPath), StandardCharsets.UTF_8);
+
+                try (RunningDev runtime = startRuntime(
+                    badPathYaml, unusedFnHost.server(), temp.resolve("bad-path-state-" + invalidPath.hashCode()), 0, Map.of())) {
+                    JsonNode run = submitRun(runtime.baseUri(), "bad-path-key",
+                        Map.of("jobId", "j1", "product", Map.of("title", "Burr Grinder")));
+                    assertEquals("FAILED", run.path("status").asString(), "Expected failure for promptPath=" + invalidPath + ": " + run);
+                    assertTrue(run.path("errorMessage").asString("").contains("llm-prompt-path-missing"),
+                        "Expected llm-prompt-path-missing for promptPath=" + invalidPath + ", got: " + run);
+                }
+            }
+        }
+    }
+
+    @Test
     void rejectsConflictingSharedConnectionSettingsAcrossBindings(@TempDir Path temp) throws Exception {
         Path yaml = temp.resolve("conflict.yaml");
         Files.writeString(yaml, """
