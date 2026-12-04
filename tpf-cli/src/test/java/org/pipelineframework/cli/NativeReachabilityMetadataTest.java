@@ -10,6 +10,7 @@ import java.util.stream.StreamSupport;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.pipelineframework.connector.polyglot.PolyglotConnectorProvider;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineReleaseDeployment;
 import org.pipelineframework.orchestrator.release.PipelineReleaseDescriptor;
@@ -21,24 +22,37 @@ class NativeReachabilityMetadataTest {
         for (var record : List.of(PipelineContractDescriptor.class, PipelineReleaseDescriptor.class,
             PipelineReleaseDeployment.class, PipelineReleaseDeployment.Entry.class,
             PipelineReleaseDeployment.Binding.class, PipelineReleaseDeployment.Check.class)) {
-            var constructors = StreamSupport.stream(registration(metadata, record.getName()).path("methods").spliterator(), false)
-                .filter(method -> "<init>".equals(method.path("name").asString()))
-                .map(method -> StreamSupport.stream(method.path("parameterTypes").spliterator(), false)
-                    .map(JsonNode::asText).toList())
-                .toList();
-            var signature = Arrays.stream(record.getRecordComponents())
-                .map(component -> component.getType().getName()).toList();
-            assertTrue(constructors.contains(signature),
-                () -> "Native metadata must register the canonical constructor of " + record.getName() + ": " + signature);
-            // The pre-existing PipelineContractDescriptor is constructor-only input metadata.
-            // Schema-2 release records also need accessors for native descriptor serialization.
-            if (record == PipelineContractDescriptor.class) continue;
-            for (var component : record.getRecordComponents()) {
-                assertTrue(StreamSupport.stream(registration(metadata, record.getName()).path("methods").spliterator(), false)
-                    .anyMatch(method -> component.getAccessor().getName().equals(method.path("name").asString())
-                        && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()),
-                    () -> "Native metadata must register accessor " + record.getName() + "." + component.getName() + "()");
-            }
+            // PipelineContractDescriptor is constructor-only input metadata.
+            assertRecordRegistration(metadata, record, record != PipelineContractDescriptor.class);
+        }
+    }
+
+    @Test
+    void registersPolyglotConnectorConfigurationRecords() throws Exception {
+        var metadata = metadata();
+        assertRecordRegistration(metadata, PolyglotConnectorProvider.ProviderConfig.class, true);
+        assertRecordRegistration(metadata, PolyglotConnectorProvider.OperationConfig.class, true);
+    }
+
+    private static void assertRecordRegistration(JsonNode metadata, Class<? extends Record> record, boolean accessors) {
+        var methods = registration(metadata, record.getName()).path("methods");
+        var constructors = StreamSupport.stream(methods.spliterator(), false)
+            .filter(method -> "<init>".equals(method.path("name").asString()))
+            .map(method -> StreamSupport.stream(method.path("parameterTypes").spliterator(), false)
+                .map(JsonNode::asText).toList())
+            .toList();
+        var signature = Arrays.stream(record.getRecordComponents())
+            .map(component -> component.getType().getName()).toList();
+        assertTrue(constructors.contains(signature),
+            () -> "Native metadata must register the canonical constructor of " + record.getName() + ": " + signature);
+        if (!accessors) {
+            return;
+        }
+        for (var component : record.getRecordComponents()) {
+            assertTrue(StreamSupport.stream(methods.spliterator(), false)
+                .anyMatch(method -> component.getAccessor().getName().equals(method.path("name").asString())
+                    && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()),
+                () -> "Native metadata must register accessor " + record.getName() + "." + component.getName() + "()");
         }
     }
 

@@ -1748,27 +1748,51 @@
     },
     {
       "type": "org.pipelineframework.connector.polyglot.PolyglotConnectorProvider$OperationConfig",
-      "allDeclaredFields": true,
       "methods": [
         {
           "name": "<init>",
           "parameterTypes": [
-            "java.lang.String"
+            "java.util.Optional"
           ]
+        },
+        {
+          "name": "scope",
+          "parameterTypes": []
         }
       ]
     },
     {
-      "type": "org.pipelineframework.connector.polyglot.PolyglotConnectorProvider$PolyglotConnectorConfig",
-      "allDeclaredFields": true,
+      "type": "org.pipelineframework.connector.polyglot.PolyglotConnectorProvider$ProviderConfig",
       "methods": [
         {
           "name": "<init>",
           "parameterTypes": [
             "java.lang.String",
-            "java.lang.String",
-            "java.lang.Integer"
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional"
           ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        },
+        {
+          "name": "recoveryTargetIdentity",
+          "parameterTypes": []
+        },
+        {
+          "name": "timeoutMs",
+          "parameterTypes": []
+        },
+        {
+          "name": "reconciliationSupported",
+          "parameterTypes": []
+        },
+        {
+          "name": "receiptReferenceKind",
+          "parameterTypes": []
         }
       ]
     },
