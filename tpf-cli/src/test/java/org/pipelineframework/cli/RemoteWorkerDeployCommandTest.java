@@ -287,16 +287,21 @@ class RemoteWorkerDeployCommandTest {
         Files.write(templatePath, originalTemplateBytes);
 
         AtomicInteger httpCalls = new AtomicInteger();
+        AtomicReference<String> uploadVersionId = new AtomicReference<>("v77");
+        AtomicReference<Path> delayedOutputLink = new AtomicReference<>();
         AtomicReference<byte[]> postedBytes = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = server.getAddress().getPort();
         server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/artifacts/presign", exchange -> {
             httpCalls.incrementAndGet();
             exchange.getRequestBody().readAllBytes();
+            if (delayedOutputLink.get() != null) {
+                Files.createSymbolicLink(delayedOutputLink.get(), templatePath);
+            }
             String body = JSON.writeValueAsString(Map.of(
                 "status", "ALREADY_UPLOADED",
                 "artifactUri", "s3://tpf-bucket/tpf/releases/orders/hash/orders-artifact/function.zip?versionId=v77",
-                "versionId", "v77",
+                "versionId", uploadVersionId.get(),
                 "artifactDigest", workerDigest,
                 "contentLength", Files.size(workerZip)));
             byte[] response = body.getBytes(StandardCharsets.UTF_8);
@@ -357,6 +362,27 @@ class RemoteWorkerDeployCommandTest {
             assertEquals(0, httpCalls.get());
             assertTrue(overwriteErr.toString().contains("must not overwrite --release template in place"));
             assertArrayEquals(originalTemplateBytes, Files.readAllBytes(templatePath));
+
+            Path lateOutput = temporaryDirectory.resolve("late-output.json");
+            delayedOutputLink.set(lateOutput);
+            String lateAliasError = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(), "--release", templatePath.toString(),
+                "--write-release", lateOutput.toString(), "--config", config.toString());
+            assertTrue(lateAliasError.contains("must not overwrite --release"), lateAliasError);
+            assertEquals(1, httpCalls.get(), "Must stop after upload without registering a release");
+            assertArrayEquals(originalTemplateBytes, Files.readAllBytes(templatePath));
+            delayedOutputLink.set(null);
+
+            httpCalls.set(0);
+            uploadVersionId.set(" ");
+            Path unpinnedOutput = temporaryDirectory.resolve("unpinned-output.json");
+            String versionError = executeExpectingFailure(resolver, "staging",
+                "--worker", workerZip.toString(), "--release", templatePath.toString(),
+                "--write-release", unpinnedOutput.toString(), "--config", config.toString());
+            assertTrue(versionError.contains("no version ID"), versionError);
+            assertEquals(1, httpCalls.get(), "Must stop after upload without registering a release");
+            assertFalse(Files.exists(unpinnedOutput));
+            uploadVersionId.set("v77");
 
             PipelineReleaseDescriptor driftedDigest = new PipelineReleaseDescriptor(
                 2, contract.pipelineId(), contract.contractVersion(), "2.0.0-drift", "orders-artifact",
@@ -455,6 +481,23 @@ class RemoteWorkerDeployCommandTest {
             String errShadow = executeExpectingFailure(resolver, "staging", "--worker", shadowed.toString(), "--config", managedConfig.toString());
             assertTrue(errShadow.contains("shadowed"), errShadow);
             assertEquals(0, httpCalls.get());
+
+            for (boolean nested : List.of(false, true)) {
+                Path malformed = temporaryDirectory.resolve("malformed-handler-" + nested + ".zip");
+                try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(malformed))) {
+                    out.putNextEntry(new ZipEntry("META-INF/pipeline/pipeline-contract.json"));
+                    out.write(PipelineJson.mapper().writeValueAsBytes(contract));
+                    out.closeEntry();
+                    out.putNextEntry(new ZipEntry(nested ? LAMBDA_HANDLER_JAR : LAMBDA_HANDLER_CLASS_ENTRY));
+                    out.write(nested ? jarWithClass(LAMBDA_HANDLER_CLASS_ENTRY, new byte[] {0, 1, 2, 3})
+                        : new byte[] {(byte) 0xCA, (byte) 0xFE});
+                    out.closeEntry();
+                }
+                String error = executeExpectingFailure(resolver, "staging", "--worker", malformed.toString(),
+                    "--config", managedConfig.toString());
+                assertTrue(error.contains("Invalid handler class file signature"), error);
+                assertEquals(0, httpCalls.get());
+            }
 
             Path validWorker = createQuarkusWorkerZip(temporaryDirectory.resolve("valid.zip"), contract, LAMBDA_HANDLER_JAR);
             PipelineContractDescriptor otherContract = sampleContract("other-pipeline", "sha256:" + "9".repeat(64), "orders-worker");
@@ -783,10 +826,14 @@ class RemoteWorkerDeployCommandTest {
     }
 
     private static byte[] jarWithClass(String classEntryName) throws IOException {
+        return jarWithClass(classEntryName, new byte[] {(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE});
+    }
+
+    private static byte[] jarWithClass(String classEntryName, byte[] classBytes) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (ZipOutputStream jar = new ZipOutputStream(buffer)) {
             jar.putNextEntry(new ZipEntry(classEntryName));
-            jar.write(new byte[] {(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE});
+            jar.write(classBytes);
             jar.closeEntry();
         }
         return buffer.toByteArray();

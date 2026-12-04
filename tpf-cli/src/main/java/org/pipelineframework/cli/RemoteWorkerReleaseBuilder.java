@@ -3,6 +3,8 @@ package org.pipelineframework.cli;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -347,6 +349,19 @@ final class RemoteWorkerReleaseBuilder {
         return name.startsWith("lib/") && name.indexOf('/', 4) < 0 && name.endsWith(".jar");
     }
 
+    private static void validateClassMagic(ZipFile zip, ZipEntry entry, String packagePath) throws IOException {
+        // Check the class file signature here; the worker loader validates the rest.
+        try (DataInputStream bytes = new DataInputStream(zip.getInputStream(entry))) {
+            if (bytes.readInt() == 0xCAFEBABE) {
+                return;
+            }
+        } catch (EOFException truncated) {
+            // A class file must contain all four signature bytes.
+        }
+        throw new IllegalArgumentException(
+            "Invalid handler class file signature: " + entry.getName() + " in " + packagePath);
+    }
+
     private static ArchivePackageInspection inspectArchivePackages(
         ZipFile zip,
         String explicitPackagePath,
@@ -360,6 +375,7 @@ final class RemoteWorkerReleaseBuilder {
         // Inspect archive root "."
         ZipEntry rootClassEntry = zip.getEntry(classResource);
         if (rootClassEntry != null && !rootClassEntry.isDirectory()) {
+            validateClassMagic(zip, rootClassEntry, ".");
             entryMatches.add(".");
         }
         if (explicitPackagePath == null) {
@@ -423,6 +439,7 @@ final class RemoteWorkerReleaseBuilder {
                 if (checkEntryClass) {
                     ZipEntry classEntry = nestedZip.getEntry(classResource);
                     if (classEntry != null && !classEntry.isDirectory()) {
+                        validateClassMagic(nestedZip, classEntry, jarName);
                         entryMatches.add(jarName);
                     }
                 }

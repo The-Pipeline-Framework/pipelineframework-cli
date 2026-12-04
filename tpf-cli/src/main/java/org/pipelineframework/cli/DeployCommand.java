@@ -3,8 +3,10 @@ package org.pipelineframework.cli;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,21 +132,9 @@ final class DeployCommand implements Callable<Integer> {
             throw new IllegalArgumentException(
                 "--worker requires a remote-http environment with mode MANAGED; found mode " + remoteConfig.mode());
         }
-        if (writeRelease != null && release != null && isSameFileOrPath(writeRelease, release)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --release template in place");
-        }
-        if (writeRelease != null && isSameFileOrPath(writeRelease, worker)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --worker archive");
-        }
-        if (writeRelease != null && config != null && isSameFileOrPath(writeRelease, config)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --config file");
-        }
-        if (writeRelease != null && contract != null && isSameFileOrPath(writeRelease, contract)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --contract file");
+        Path targetPath = writeRelease == null ? null : writeRelease.toAbsolutePath().normalize();
+        if (targetPath != null) {
+            validateWriteReleasePath(targetPath);
         }
 
         Path originalWorker = worker.toAbsolutePath().normalize();
@@ -171,17 +161,23 @@ final class DeployCommand implements Callable<Integer> {
                     "Uploaded worker digest " + uploaded.artifactDigest()
                         + " does not match local worker digest " + prepared.fileDigest().artifactDigest());
             }
+            if (uploaded.versionId().isBlank()) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Worker upload returned no version ID; cannot pin the release artifact URI");
+            }
             String pinnedArtifactUri = uploaded.pinnedArtifactUri();
 
             // 3. Synthesize or rewrite clean schema-v2 s3://-only pipeline-release.json (never mutating --release).
             byte[] remoteReleaseBytes = prepared.buildRemoteReleaseBytes(pinnedArtifactUri);
             LoadedRelease releaseIdentity = DeploymentEngine.loadRemoteS3Release(remoteReleaseBytes, prepared.contract());
-            if (writeRelease != null) {
-                Path targetPath = writeRelease.toAbsolutePath().normalize();
+            if (targetPath != null) {
                 if (targetPath.getParent() != null) {
                     Files.createDirectories(targetPath.getParent());
                 }
-                Files.write(targetPath, remoteReleaseBytes);
+                validateWriteReleasePath(targetPath);
+                Files.write(targetPath, remoteReleaseBytes, LinkOption.NOFOLLOW_LINKS,
+                    StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
 
             // 4. Register, deploy, poll to ACTIVATED, and emit Live URLs.
@@ -191,6 +187,28 @@ final class DeployCommand implements Callable<Integer> {
             return 0;
         } finally {
             Files.deleteIfExists(stagedWorker);
+        }
+    }
+
+    private void validateWriteReleasePath(Path targetPath) throws IOException {
+        if (release != null && isSameFileOrPath(targetPath, release)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --release template in place");
+        }
+        if (isSameFileOrPath(targetPath, worker)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --worker archive");
+        }
+        if (config != null && isSameFileOrPath(targetPath, config)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --config file");
+        }
+        if (contract != null && isSameFileOrPath(targetPath, contract)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --contract file");
+        }
+        if (Files.isSymbolicLink(targetPath)) {
+            throw new IllegalArgumentException("--write-release must not be a symbolic link");
         }
     }
 

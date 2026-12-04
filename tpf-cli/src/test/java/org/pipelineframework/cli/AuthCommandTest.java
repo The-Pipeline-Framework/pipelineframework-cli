@@ -26,6 +26,23 @@ class AuthCommandTest {
         assertEquals(0,execute("auth","logout","--credential-dir",temporary.resolve("credentials").toString()).exit());
         assertEquals(0,execute("auth","logout","--credential-dir",temporary.resolve("credentials").toString()).exit());
     }
+    @Test void defaultLogoutClearsBothProfilesAndExplicitLogoutStaysScoped() throws Exception {
+        Path directory = Files.createDirectory(temporary.resolve("credentials"));
+        var ownerOnly = java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        Path cloud = Files.createFile(directory.resolve("cloud.json"), ownerOnly);
+        Path remote = Files.createFile(directory.resolve("remote.json"), ownerOnly);
+
+        assertEquals(0, execute("auth", "logout", "--credential-dir", directory.toString(),
+                "--profile", "remote").exit());
+        assertFalse(Files.exists(remote));
+        assertTrue(Files.exists(cloud));
+
+        Files.createFile(remote, ownerOnly);
+        assertEquals(0, execute("auth", "logout", "--credential-dir", directory.toString()).exit());
+        assertFalse(Files.exists(remote));
+        assertFalse(Files.exists(cloud));
+    }
     @Test void helpWorksWithoutCredentialsOrRequiredLoginArguments() {
         assertEquals(0,execute("auth","--help").exit());
         for (String command : java.util.List.of("login","status","logout"))
