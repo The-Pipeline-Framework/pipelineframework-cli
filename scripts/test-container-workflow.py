@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the installed CLI from descriptor-only directories (isolated fixture network).
 
-Uses authenticated Maven/OCI and Cloud protocol fixtures, not a live private Cloud service.
+Uses authenticated Maven/OCI and remote HTTP protocol fixtures, not a live remote service.
 The same command is run against the local candidate and the anonymously pulled published digest.
 """
 import argparse
@@ -79,8 +79,8 @@ with tempfile.TemporaryDirectory(prefix="tpf-container-") as directory:
                          maven=dict(settings="/resolver/settings.xml"),
                          oci=dict(credentials="docker-config", insecureRegistries=[registry]))},
                          environments={"staging": dict(resolverProfile="default", target=dict(
-                             type="tpf-cloud", endpoint=endpoint, organization="example", application="proof",
-                             environment="staging", mode="CUSTOMER_MANAGED", credential="cloud"))})
+                             type="remote-http", endpoint=endpoint, organization="example", application="proof",
+                             environment="staging", mode="SELF_MANAGED", credential="remote"))})
     if not args.image:
         configuration["resolverProfiles"]["default"]["maven"]["settings"] = str(resolver / "settings.xml")
     explicit = json.loads(json.dumps(configuration["resolverProfiles"]["default"]))
@@ -118,11 +118,11 @@ with tempfile.TemporaryDirectory(prefix="tpf-container-") as directory:
         timings.append(dict(command=command[:2], seconds=time.monotonic()-start))
         return result
 
-    def invoke(work, credentials, command, token="fixture-cloud-token"):
+    def invoke(work, credentials, command, token="fixture-remote-token"):
         if not args.image:
             return installed(work, [*command, "--config", str(resolver / "tpf-deploy.yaml"), "--output", "json"],
-                             {"TPF_CREDENTIAL_CLOUD": token or ""})
-        env = dict(os.environ); env["TPF_CREDENTIAL_CLOUD"] = token or ""
+                             {"TPF_CREDENTIAL_REMOTE": token or ""})
+        env = dict(os.environ); env["TPF_CREDENTIAL_REMOTE"] = token or ""
         (credentials / "maven").mkdir(exist_ok=True)
         container = [args.engine, "run", "--rm", "--init", "--network", "container:" + fixture,
                      "--user", f"{os.getuid()}:{os.getgid()}",
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="tpf-container-") as directory:
                      "--mount", f"type=bind,src={credentials},dst=/home/tpf/.tpf",
                      "--mount", f"type=bind,src={credentials / 'maven'},dst=/home/tpf/.m2/repository",
                      "--mount", f"type=bind,src={resolver},dst=/resolver,readonly", "--env", "DOCKER_CONFIG=/resolver"]
-        if token: container += ["--env", "TPF_CREDENTIAL_CLOUD"]
+        if token: container += ["--env", "TPF_CREDENTIAL_REMOTE"]
         if command[0] == "release": command = [*command, "--resolver-profile", "explicit"]
         return subprocess.run([*container, args.image, *command, "--release", "pipeline-release.json",
                                "--config", "/resolver/tpf-deploy.yaml", "--output", "json"],
@@ -187,9 +187,9 @@ with tempfile.TemporaryDirectory(prefix="tpf-container-") as directory:
         login = ["auth", "login", "--issuer", endpoint, "--client-id", "public-fixture"]
         result = installed(work, login)
         assert result.returncode == 0, result.stderr + result.stdout
-        assert all(secret not in result.stdout + result.stderr for secret in ("fixture-device-secret", "fixture-cloud-token", "fixture-refresh-secret"))
-        credential = home / ".tpf/credentials/cloud.json"
-        configuration["environments"]["staging"]["target"]["credential"] = "oauth-session:cloud"
+        assert all(secret not in result.stdout + result.stderr for secret in ("fixture-device-secret", "fixture-remote-token", "fixture-refresh-secret"))
+        credential = home / ".tpf/credentials/remote.json"
+        configuration["environments"]["staging"]["target"]["credential"] = "oauth-session:remote"
         (resolver / "tpf-deploy.yaml").write_text(json.dumps(configuration))
         human = installed(work, ["deploy", "staging", "--release", str(root / "deploy/pipeline-release.json"),
                                 "--config", str(resolver / "tpf-deploy.yaml"), "--output", "json"])
@@ -338,13 +338,13 @@ with tempfile.TemporaryDirectory(prefix="tpf-container-") as directory:
         observation = submitted[0]
         assert base64.b64decode(observation["body"]) == descriptor_bytes and observation["key"]
         assert observation["mediaType"] == "application/vnd.tpf.pipeline-release+json"
-        assert observation["mode"] == "CUSTOMER_MANAGED"
+        assert observation["mode"] == "SELF_MANAGED"
         assert requests.count("/maven/example/proof/1.0.0/proof-1.0.0.jar") >= 2, requests
         assert requests.count("/v2/example/proof/manifests/" + manifest_digest) >= 2, requests
         if not args.image:
             test_installed_auth_and_paths()
         passed = True
-        print("Distribution proof passed: fresh Maven/OCI resolution, exact-byte Cloud registration, JSON, authentication and digest rejection")
+        print("Distribution proof passed: fresh Maven/OCI resolution, exact-byte remote registration, JSON, authentication and digest rejection")
     finally:
         if args.image: subprocess.run([args.engine, "rm", "--force", fixture], check=True, stdout=subprocess.DEVNULL)
         else: fixture_process.terminate(); fixture_process.wait(timeout=10)

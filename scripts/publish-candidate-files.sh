@@ -25,7 +25,7 @@ coordinates=(
   "org.pipelineframework:tpf-deployment-api:jar"
   "org.pipelineframework:tpf-deployment-core:jar"
   "org.pipelineframework:tpf-deployment-target-local:jar"
-  "org.pipelineframework:tpf-deployment-target-cloud:jar"
+  "org.pipelineframework:tpf-deployment-target-remote:jar"
   "org.pipelineframework:tpf-cli:jar"
 )
 registry=https://maven.pkg.github.com/The-Pipeline-Framework/pipelineframework-cli

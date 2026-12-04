@@ -94,7 +94,7 @@ class ContainerConfigurationTest(unittest.TestCase):
             environment = dict(os.environ, TPF_IMAGE="ghcr.io/the-pipeline-framework/tpf:1.2.3",
                                TPF_CONTAINER_ENGINE=str(engine), TPF_MAVEN_SETTINGS=str(settings),
                                TPF_OCI_CONFIG=str(oci), TPF_CREDENTIAL_DIR=str(work / "credentials"),
-                               TPF_CLOUD_CREDENTIAL_ENV="TPF_CREDENTIAL_STAGING")
+                               TPF_REMOTE_CREDENTIAL_ENV="TPF_CREDENTIAL_STAGING")
             result = subprocess.check_output(["sh", str(ROOT / "scripts/tpf-container"), "deploy", "staging",
                                               "--release", "release with spaces.json"], cwd=work,
                                              env=environment, text=True)

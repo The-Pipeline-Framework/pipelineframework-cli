@@ -24,7 +24,7 @@ assembly = next(plugin for plugin in cli.findall("m:build/m:plugins/m:plugin", N
                 if plugin.findtext("m:artifactId", namespaces=NS) == "maven-assembly-plugin")
 assert assembly.findtext("m:executions/m:execution/m:configuration/m:attach", namespaces=NS) == "${tpf.cli.attachDistribution}"
 expected = {"tpf-deployment-api", "tpf-deployment-core",
-            "tpf-deployment-target-local", "tpf-deployment-target-cloud", "tpf-cli"}
+            "tpf-deployment-target-local", "tpf-deployment-target-remote", "tpf-cli"}
 modules = {module.text for module in pom.findall("m:modules/m:module", NS)}
 assert modules == expected
 for module in modules:

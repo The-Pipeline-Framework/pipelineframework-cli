@@ -820,10 +820,22 @@
       "type": "org.pipelineframework.cli.DeployCommand",
       "fields": [
         {
+          "name": "artifactId"
+        },
+        {
           "name": "artifacts"
         },
         {
           "name": "config"
+        },
+        {
+          "name": "contract"
+        },
+        {
+          "name": "entryClass"
+        },
+        {
+          "name": "entryId"
         },
         {
           "name": "environment"
@@ -835,7 +847,16 @@
           "name": "release"
         },
         {
+          "name": "releaseVersion"
+        },
+        {
           "name": "spec"
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "writeRelease"
         }
       ],
       "methods": [
@@ -1777,7 +1798,7 @@
       "allDeclaredFields": true
     },
     {
-      "type": "org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration",
+      "type": "org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration",
       "methods": [
         {
           "name": "<init>",

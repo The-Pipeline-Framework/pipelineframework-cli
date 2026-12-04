@@ -1,4 +1,4 @@
-package org.pipelineframework.deployment.target.cloud;
+package org.pipelineframework.deployment.target.remote;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pipelineframework.deployment.api.DeploymentException;
 import org.pipelineframework.deployment.release.Credential;
 
-class CloudArtifactUploaderTest {
+class RemoteArtifactUploaderTest {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     @TempDir Path temporaryDirectory;
 
@@ -88,10 +88,10 @@ class CloudArtifactUploaderTest {
         });
         server.start();
         try {
-            var config = new CloudTargetConfiguration(
+            var config = new RemoteHttpTargetConfiguration(
                 URI.create("http://127.0.0.1:" + port),
-                "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN");
-            var uploader = new CloudArtifactUploader(
+                "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN");
+            var uploader = new RemoteArtifactUploader(
                 config, ref -> Optional.of(new Credential.Bearer("tpf_tok_upload_secret")));
 
             var result = uploader.upload("work-and-recovery", archive);
@@ -104,11 +104,80 @@ class CloudArtifactUploaderTest {
             assertEquals("application/zip", putContentType.get());
             assertEquals("*", putIfNoneMatch.get());
             assertEquals(expectedChecksumBase64, putChecksum.get());
-            assertEquals(CloudArtifactUploader.STATUS_UPLOADED, result.status());
+            assertEquals(RemoteArtifactUploader.STATUS_UPLOADED, result.status());
             assertEquals("s3://tpf-bucket/tpf/releases/p1/abc/workers/work-and-recovery/function.zip", result.artifactUri());
             assertEquals("ver-42", result.versionId());
+            assertEquals(
+                "s3://tpf-bucket/tpf/releases/p1/abc/workers/work-and-recovery/function.zip?versionId=ver-42",
+                result.pinnedArtifactUri());
             assertEquals(expectedDigest, result.artifactDigest());
             assertEquals(zipBytes.length, result.contentLength());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void pinnedArtifactUriPercentEncodesVersionIdAndPreservesAlreadyPinnedAndNeverForwardsAuthorization() throws Exception {
+        byte[] zipBytes = "pinned-version-worker-zip".getBytes(StandardCharsets.UTF_8);
+        Path archive = temporaryDirectory.resolve("worker-pin.zip");
+        Files.write(archive, zipBytes);
+        String expectedDigest = RemoteArtifactUploader.digestFile(archive).artifactDigest();
+        AtomicReference<String> putAuthHeader = new AtomicReference<>("UNSET");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/artifacts/presign", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            String body = JSON.writeValueAsString(Map.of(
+                "status", "UPLOAD_REQUIRED",
+                "uploadUrl", "http://127.0.0.1:" + port + "/s3-pin",
+                "method", "PUT",
+                "headers", Map.of(
+                    "Content-Type", "application/zip",
+                    "Authorization", "Bearer must-not-forward"),
+                "expiresAt", "2026-11-27T02:00:00Z",
+                "artifactUri", "s3://tpf-bucket/key/function.zip",
+                "artifactDigest", expectedDigest,
+                "contentLength", zipBytes.length));
+            byte[] response = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(201, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.createContext("/s3-pin", exchange -> {
+            putAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("x-amz-version-id", "ver/1+a b");
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var config = new RemoteHttpTargetConfiguration(
+                URI.create("http://127.0.0.1:" + port),
+                "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN");
+            var uploader = new RemoteArtifactUploader(
+                config, ref -> Optional.of(new Credential.Bearer("tpf_tok_no_leak")));
+            var result = uploader.upload("worker-pin", archive);
+
+            assertEquals(null, putAuthHeader.get(), "Presigned PUT must never forward Authorization header");
+            assertEquals("s3://tpf-bucket/key/function.zip", result.artifactUri());
+            assertEquals("s3://tpf-bucket/key/function.zip?versionId=ver%2F1%2Ba%20b", result.pinnedArtifactUri());
+
+            var alreadyPinned = new RemoteArtifactUploader.UploadResult(
+                RemoteArtifactUploader.STATUS_ALREADY_UPLOADED,
+                "worker-pin",
+                "s3://tpf-bucket/key/function.zip?versionId=existing-v9",
+                "tpf-bucket", "key/function.zip", "existing-v9", expectedDigest, zipBytes.length);
+            assertEquals("s3://tpf-bucket/key/function.zip?versionId=existing-v9", alreadyPinned.pinnedArtifactUri());
+
+            var unversioned = new RemoteArtifactUploader.UploadResult(
+                RemoteArtifactUploader.STATUS_UPLOADED,
+                "worker-pin",
+                "s3://tpf-bucket/key/function.zip",
+                "tpf-bucket", "key/function.zip", "", expectedDigest, zipBytes.length);
+            assertEquals("s3://tpf-bucket/key/function.zip", unversioned.pinnedArtifactUri());
         } finally {
             server.stop(0);
         }
@@ -119,7 +188,7 @@ class CloudArtifactUploaderTest {
         byte[] zipBytes = "already-uploaded-worker-zip".getBytes(StandardCharsets.UTF_8);
         Path archive = temporaryDirectory.resolve("worker.zip");
         Files.write(archive, zipBytes);
-        String expectedDigest = CloudArtifactUploader.digestFile(archive).artifactDigest();
+        String expectedDigest = RemoteArtifactUploader.digestFile(archive).artifactDigest();
         AtomicInteger putCalls = new AtomicInteger();
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -145,15 +214,15 @@ class CloudArtifactUploaderTest {
         });
         server.start();
         try {
-            var config = new CloudTargetConfiguration(
+            var config = new RemoteHttpTargetConfiguration(
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN");
-            var uploader = new CloudArtifactUploader(
+                "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN");
+            var uploader = new RemoteArtifactUploader(
                 config, ref -> Optional.of(new Credential.Bearer("tpf_tok_replay")));
 
             var result = uploader.upload("work-and-recovery", archive);
             assertEquals(0, putCalls.get());
-            assertEquals(CloudArtifactUploader.STATUS_ALREADY_UPLOADED, result.status());
+            assertEquals(RemoteArtifactUploader.STATUS_ALREADY_UPLOADED, result.status());
             assertEquals("s3://tpf-bucket/tpf/releases/p1/key/function.zip?versionId=v1", result.artifactUri());
             assertEquals("v1", result.versionId());
         } finally {
@@ -166,7 +235,7 @@ class CloudArtifactUploaderTest {
         byte[] zipBytes = "raced-worker-zip".getBytes(StandardCharsets.UTF_8);
         Path archive = temporaryDirectory.resolve("worker.zip");
         Files.write(archive, zipBytes);
-        String expectedDigest = CloudArtifactUploader.digestFile(archive).artifactDigest();
+        String expectedDigest = RemoteArtifactUploader.digestFile(archive).artifactDigest();
         AtomicInteger presignCalls = new AtomicInteger();
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -208,14 +277,14 @@ class CloudArtifactUploaderTest {
         });
         server.start();
         try {
-            var config = new CloudTargetConfiguration(
+            var config = new RemoteHttpTargetConfiguration(
                 URI.create("http://127.0.0.1:" + port),
-                "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN");
-            var uploader = new CloudArtifactUploader(
+                "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN");
+            var uploader = new RemoteArtifactUploader(
                 config, ref -> Optional.of(new Credential.Bearer("tpf_tok_race")));
             var result = uploader.upload("work-and-recovery", archive);
             assertEquals(2, presignCalls.get());
-            assertEquals(CloudArtifactUploader.STATUS_ALREADY_UPLOADED, result.status());
+            assertEquals(RemoteArtifactUploader.STATUS_ALREADY_UPLOADED, result.status());
             assertEquals("winner-v1", result.versionId());
         } finally {
             server.stop(0);
@@ -227,7 +296,7 @@ class CloudArtifactUploaderTest {
         byte[] zipBytes = "conflict-and-auth-test-zip".getBytes(StandardCharsets.UTF_8);
         Path archive = temporaryDirectory.resolve("worker.zip");
         Files.write(archive, zipBytes);
-        String expectedDigest = CloudArtifactUploader.digestFile(archive).artifactDigest();
+        String expectedDigest = RemoteArtifactUploader.digestFile(archive).artifactDigest();
         String secretToken = "tpf_tok_never_print_this";
         String secretSig = "X-Amz-Signature=super-secret-presign-sig-xyz";
 
@@ -278,9 +347,9 @@ class CloudArtifactUploaderTest {
             var resolver = (org.pipelineframework.deployment.release.CredentialResolver)
                 ref -> Optional.of(new Credential.Bearer(secretToken));
 
-            var conflictUploader = new CloudArtifactUploader(
-                new CloudTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/conflict"),
-                    "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN"),
+            var conflictUploader = new RemoteArtifactUploader(
+                new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/conflict"),
+                    "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
                 resolver);
             DeploymentException conflict = assertThrows(
                 DeploymentException.class, () -> conflictUploader.upload("work-and-recovery", archive));
@@ -288,9 +357,9 @@ class CloudArtifactUploaderTest {
             assertTrue(conflict.getMessage().contains("409"));
 
             for (String prefix : new String[] {"/unauth", "/forbid"}) {
-                var authUploader = new CloudArtifactUploader(
-                    new CloudTargetConfiguration(URI.create("http://127.0.0.1:" + port + prefix),
-                        "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN"),
+                var authUploader = new RemoteArtifactUploader(
+                    new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port + prefix),
+                        "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
                     resolver);
                 DeploymentException authError = assertThrows(
                     DeploymentException.class, () -> authUploader.upload("work-and-recovery", archive));
@@ -298,9 +367,9 @@ class CloudArtifactUploaderTest {
                 assertFalse(authError.getMessage().contains(secretToken));
             }
 
-            var putFailUploader = new CloudArtifactUploader(
-                new CloudTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/put-fail"),
-                    "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN"),
+            var putFailUploader = new RemoteArtifactUploader(
+                new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/put-fail"),
+                    "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
                 resolver);
             DeploymentException putError = assertThrows(
                 DeploymentException.class, () -> putFailUploader.upload("work-and-recovery", archive));
@@ -329,7 +398,6 @@ class CloudArtifactUploaderTest {
         int port = server.getAddress().getPort();
         server.createContext("/toctou/api/v1/organizations/acme/applications/orders/environments/staging/artifacts/presign", exchange -> {
             exchange.getRequestBody().readAllBytes();
-            // Simulate concurrent modification of source file AFTER hashing/staging and BEFORE PUT!
             Files.write(archive, tamperedBytes);
             String body = JSON.writeValueAsString(Map.of(
                 "status", "UPLOAD_REQUIRED",
@@ -380,19 +448,18 @@ class CloudArtifactUploaderTest {
             var resolver = (org.pipelineframework.deployment.release.CredentialResolver)
                 ref -> Optional.of(new Credential.Bearer("tpf_tok_snapshot"));
 
-            var toctouUploader = new CloudArtifactUploader(
-                new CloudTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/toctou"),
-                    "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN"),
+            var toctouUploader = new RemoteArtifactUploader(
+                new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/toctou"),
+                    "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
                 resolver);
             var uploaded = toctouUploader.upload("work-and-recovery", archive);
             assertEquals(expectedDigest, uploaded.artifactDigest());
             assertArrayEquals(originalBytes, receivedPutBytes.get());
 
-            // Restore original bytes and verify mismatched x-amz-checksum-sha256 header is rejected before PUT.
             Files.write(archive, originalBytes);
-            var badChecksumUploader = new CloudArtifactUploader(
-                new CloudTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/bad-checksum"),
-                    "acme", "orders", "staging", "TPF_HOSTED", "env:TPF_CLOUD_TOKEN"),
+            var badChecksumUploader = new RemoteArtifactUploader(
+                new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port + "/bad-checksum"),
+                    "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
                 resolver);
             DeploymentException error = assertThrows(
                 DeploymentException.class, () -> badChecksumUploader.upload("work-and-recovery", archive));

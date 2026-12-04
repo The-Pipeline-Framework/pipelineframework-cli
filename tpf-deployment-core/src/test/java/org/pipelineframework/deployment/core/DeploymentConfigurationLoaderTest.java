@@ -35,12 +35,12 @@ class DeploymentConfigurationLoaderTest {
               production-eu:
                 resolverProfile: default
                 target:
-                  type: tpf-cloud
+                  type: remote-http
                   endpoint: https://api.example.test
                   organization: example
                   application: payments
                   environment: production
-                  mode: CUSTOMER_MANAGED
+                  mode: SELF_MANAGED
                   credential: production
             """);
 
@@ -48,7 +48,7 @@ class DeploymentConfigurationLoaderTest {
 
         assertEquals(2, loaded.environments().size());
         assertEquals("local-process", loaded.environments().get("local").targetType());
-        assertEquals("tpf-cloud", loaded.environments().get("production-eu").targetType());
+        assertEquals("remote-http", loaded.environments().get("production-eu").targetType());
         assertEquals("docker-config", loaded.resolverProfiles().get("default").oci().orElseThrow().credentialSource());
     }
 
@@ -73,7 +73,7 @@ class DeploymentConfigurationLoaderTest {
               staging:
                 resolverProfile: missing
                 target:
-                  type: tpf-cloud
+                  type: remote-http
             """)));
     }
 

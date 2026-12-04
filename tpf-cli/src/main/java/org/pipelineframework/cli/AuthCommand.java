@@ -13,21 +13,21 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 import picocli.CommandLine.Model.CommandSpec;
 
-@Command(name="auth", mixinStandardHelpOptions=true, description="Manage human Cloud credentials (deploy never prompts).",
+@Command(name="auth", mixinStandardHelpOptions=true, description="Manage human credentials for remote deployment targets (deploy never prompts).",
         subcommands={AuthCommand.Login.class, AuthCommand.Status.class, AuthCommand.Logout.class})
 final class AuthCommand implements Runnable {
     @Spec CommandSpec spec;
     @Override public void run() { spec.commandLine().usage(spec.commandLine().getOut()); }
 
     static abstract class Credentials implements Callable<Integer> {
-        @Option(names="--profile", defaultValue="cloud") String profile;
+        @Option(names="--profile", defaultValue="remote") String profile;
         @Option(names="--credential-dir", description="Mounted user credential directory") Path directory;
         @Spec CommandSpec spec;
         UserCredentialDirectory store() {
             return new UserCredentialDirectory(directory == null ? UserCredentialDirectory.configured(System.getenv()) : directory);
         }
         int failure() {
-            spec.commandLine().getErr().println("tpf: Cloud authentication failed. Check the credential mount, retry, or run tpf auth login. No tokens printed.");
+            spec.commandLine().getErr().println("tpf: Remote authentication failed. Check the credential mount, retry, or run tpf auth login. No tokens printed.");
             return CliSupport.AUTH_FAILURE;
         }
     }

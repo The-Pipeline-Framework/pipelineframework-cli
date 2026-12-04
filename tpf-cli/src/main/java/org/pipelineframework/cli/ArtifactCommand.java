@@ -7,7 +7,7 @@ import picocli.CommandLine.Spec;
 @Command(
     mixinStandardHelpOptions = true,
     name = "artifact",
-    description = "Upload immutable pipeline artifacts via TPF Cloud presigned intake.",
+    description = "Upload immutable pipeline artifacts via remote presigned intake.",
     subcommands = {ArtifactUploadCommand.class})
 final class ArtifactCommand implements Runnable {
     @Spec private CommandSpec spec;
