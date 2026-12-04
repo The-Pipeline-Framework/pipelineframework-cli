@@ -394,7 +394,7 @@ public final class DevLlmQueryConnector implements ConnectorProvider<DevLlmQuery
             return Optional.of(root);
         }
         JsonNode current = root;
-        for (String segment : dotPath.split("\\.")) {
+        for (String segment : dotPath.split("\\.", -1)) {
             if (segment.isBlank()) {
                 return Optional.empty();
             }

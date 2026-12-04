@@ -1489,10 +1489,10 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             .or(() -> optionalString(bindingCfg.get("promptField")));
         Optional<String> promptPath = optionalString(opCfg.get("promptPath"))
             .or(() -> optionalString(bindingCfg.get("promptPath")));
-        Map<String, String> carryFields = parseCarryFields(opCfg.get("carryFields"));
-        if (carryFields.isEmpty()) {
-            carryFields = parseCarryFields(bindingCfg.get("carryFields"));
-        }
+        Object carryFieldsCfg = opCfg.get("carryFields");
+        Map<String, String> carryFields = carryFieldsCfg != null
+            ? parseCarryFields(carryFieldsCfg)
+            : parseCarryFields(bindingCfg.get("carryFields"));
         Optional<Double> temperature = optionalDouble(opCfg.get("temperature"))
             .or(() -> optionalDouble(bindingCfg.get("temperature")));
         Optional<Integer> maxTokens = optionalPositiveInt(opCfg.get("maxTokens"))
