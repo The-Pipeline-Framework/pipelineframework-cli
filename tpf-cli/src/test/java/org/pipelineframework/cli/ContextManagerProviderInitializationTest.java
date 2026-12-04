@@ -6,12 +6,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.microprofile.context.spi.ContextManagerProvider;
 import org.junit.jupiter.api.Test;
 import org.pipelineframework.TpfLocalDevRuntime;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ContextManagerProviderInitializationTest {
 
@@ -39,8 +41,12 @@ class ContextManagerProviderInitializationTest {
             }
         } finally {
             pool.shutdownNow();
-            if (ContextManagerProvider.INSTANCE.get() == null && previous != null) {
-                ContextManagerProvider.INSTANCE.compareAndSet(null, previous);
+            try {
+                assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "Worker pool did not terminate cleanly");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                ContextManagerProvider.INSTANCE.set(previous);
             }
         }
     }
