@@ -47,7 +47,7 @@
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>1.7.36</version></dependency>
     <dependency><groupId>org.pipelineframework</groupId><artifactId>tpf-deployment-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.pipelineframework</groupId><artifactId>tpf-deployment-target-local</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>org.pipelineframework</groupId><artifactId>tpf-deployment-target-cloud</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>org.pipelineframework</groupId><artifactId>tpf-deployment-target-remote</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>info.picocli</groupId><artifactId>picocli</artifactId><version>${picocli.version}</version></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>

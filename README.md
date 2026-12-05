@@ -56,13 +56,15 @@ Preserve the descriptor for later CLI verification and deployment. See
 
 ## Deploy
 
-Configure a named environment in `tpf-deploy.yaml`, then run `tpf deploy <environment>` with the preserved descriptor.
-Cloud commands require the existing private Cloud and identity APIs, an Application and Environment, and authorised
-credentials. Human users sign in explicitly; CI uses service credentials without interactive login.
+Configure a named environment in `tpf-deploy.yaml`, then run `tpf deploy <environment>` with a preserved descriptor
+or `tpf deploy <environment> --worker target/function.zip` for a managed remote HTTP target.
+Remote commands target any control plane implementing the open
+[TPF Remote Deployment Protocol](api/remote-deployment-v1.openapi.yaml) with an Application, Environment, and
+authorised credentials. Human users sign in explicitly; CI uses service credentials without interactive login.
 
 - [Configure verification and deployment](https://pipelineframework.org/deploy/deployment-cli)
-- [Human Cloud authentication](https://pipelineframework.org/deploy/deployment-cli#human-cloud-deployment)
-- [CI Cloud authentication](https://pipelineframework.org/deploy/deployment-cli#ci-cloud-deployment)
+- [Human remote authentication](https://pipelineframework.org/deploy/deployment-cli#human-remote-deployment)
+- [CI remote authentication](https://pipelineframework.org/deploy/deployment-cli#ci-remote-deployment)
 
 For source builds, validation and publication procedures, see [Contributing](CONTRIBUTING.md).
 

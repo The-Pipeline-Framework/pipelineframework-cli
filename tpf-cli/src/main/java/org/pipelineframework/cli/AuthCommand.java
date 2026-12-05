@@ -13,21 +13,25 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 import picocli.CommandLine.Model.CommandSpec;
 
-@Command(name="auth", mixinStandardHelpOptions=true, description="Manage human Cloud credentials (deploy never prompts).",
+@Command(name="auth", mixinStandardHelpOptions=true, description="Manage human credentials for remote deployment targets (deploy never prompts).",
         subcommands={AuthCommand.Login.class, AuthCommand.Status.class, AuthCommand.Logout.class})
 final class AuthCommand implements Runnable {
     @Spec CommandSpec spec;
     @Override public void run() { spec.commandLine().usage(spec.commandLine().getOut()); }
 
+    private static final String DEFAULT_PROFILE = "remote";
+    private static final String LEGACY_PROFILE = "cloud";
+
     static abstract class Credentials implements Callable<Integer> {
-        @Option(names="--profile", defaultValue="cloud") String profile;
+        @Option(names="--profile") String profile;
         @Option(names="--credential-dir", description="Mounted user credential directory") Path directory;
         @Spec CommandSpec spec;
+        String selectedProfile() { return profile == null ? DEFAULT_PROFILE : profile; }
         UserCredentialDirectory store() {
             return new UserCredentialDirectory(directory == null ? UserCredentialDirectory.configured(System.getenv()) : directory);
         }
         int failure() {
-            spec.commandLine().getErr().println("tpf: Cloud authentication failed. Check the credential mount, retry, or run tpf auth login. No tokens printed.");
+            spec.commandLine().getErr().println("tpf: Remote authentication failed. Check the credential mount, retry, or run tpf auth login. No tokens printed.");
             return CliSupport.AUTH_FAILURE;
         }
     }
@@ -63,7 +67,7 @@ final class AuthCommand implements Runnable {
                     try {
                         var tokens = client.request("token", Map.of("grant_type", "urn:ietf:params:oauth:grant-type:device_code",
                                 "client_id", clientId, "device_code", deviceCode));
-                        store().save(profile, issuer, clientId, tokens);
+                        store().save(selectedProfile(), issuer, clientId, tokens);
                         spec.commandLine().getOut().println("Signed in. Credentials stored only in the user credential directory.");
                         return 0;
                     } catch (OAuthClient.OAuthFailure protocol) {
@@ -80,17 +84,22 @@ final class AuthCommand implements Runnable {
     static final class Status extends Credentials {
         @Override public Integer call() {
             try {
-                boolean present = store().resolve(profile).isPresent();
+                boolean present = store().resolve(selectedProfile()).isPresent();
                 spec.commandLine().getOut().println(present ? "Signed in (local credentials available)." : "Not signed in. Run tpf auth login.");
                 return present ? 0 : CliSupport.AUTH_FAILURE;
             } catch (Exception unavailable) { return failure(); }
         }
     }
-    @Command(name="logout", mixinStandardHelpOptions=true, description="Remove local human credentials; does not revoke issued provider tokens.")
+    @Command(name="logout", mixinStandardHelpOptions=true, description="Remove local human credentials (remote and legacy cloud by default); does not revoke issued provider tokens.")
     static final class Logout extends Credentials {
         @Override public Integer call() {
-            try { store().logout(profile); spec.commandLine().getOut().println("Signed out locally. Human credentials removed."); return 0; }
-            catch (Exception unavailable) { return failure(); }
+            try {
+                UserCredentialDirectory credentials = store();
+                credentials.logout(selectedProfile());
+                if (profile == null) credentials.logout(LEGACY_PROFILE);
+                spec.commandLine().getOut().println("Signed out locally. Human credentials removed.");
+                return 0;
+            } catch (Exception unavailable) { return failure(); }
         }
     }
 }

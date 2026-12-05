@@ -6,11 +6,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import org.pipelineframework.deployment.core.DeploymentEngine;
 import org.pipelineframework.deployment.core.EnvironmentConfiguration;
 import org.pipelineframework.deployment.core.EnvironmentCredentialResolver;
 import org.pipelineframework.deployment.release.CredentialResolver;
-import org.pipelineframework.deployment.target.cloud.CloudArtifactUploader;
-import org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration;
+import org.pipelineframework.deployment.target.remote.RemoteArtifactUploader;
+import org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
@@ -20,9 +21,9 @@ import picocli.CommandLine.Spec;
 @Command(
     mixinStandardHelpOptions = true,
     name = "upload",
-    description = "Upload an immutable artifact ZIP via TPF Cloud presigned intake without mutating any Release descriptor.")
+    description = "Upload an immutable artifact ZIP via remote presigned intake without mutating any Release descriptor.")
 final class ArtifactUploadCommand implements Callable<Integer> {
-    @Parameters(index = "0", description = "Named tpf-cloud environment from tpf-deploy.yaml")
+    @Parameters(index = "0", description = "Named remote-http environment from tpf-deploy.yaml")
     private String environment;
     @Option(names = "--file", required = true, description = "Path to the immutable artifact ZIP file")
     private Path file;
@@ -55,14 +56,14 @@ final class ArtifactUploadCommand implements Callable<Integer> {
             if (envConfig == null) {
                 throw new IllegalArgumentException("Unknown environment " + environment);
             }
-            if (!"tpf-cloud".equals(envConfig.targetType())) {
+            if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
                 throw new IllegalArgumentException(
-                    "Artifact upload requires a tpf-cloud environment; found target type " + envConfig.targetType());
+                    "Artifact upload requires a remote-http environment; found target type " + envConfig.targetType());
             }
-            CloudTargetConfiguration cloudConfig =
-                CliSupport.JSON.convertValue(envConfig.targetConfiguration(), CloudTargetConfiguration.class);
-            CloudArtifactUploader uploader = new CloudArtifactUploader(cloudConfig, credentials);
-            CloudArtifactUploader.UploadResult result = uploader.upload(artifactId, file);
+            RemoteHttpTargetConfiguration remoteConfig =
+                CliSupport.JSON.convertValue(envConfig.targetConfiguration(), RemoteHttpTargetConfiguration.class);
+            RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
+            RemoteArtifactUploader.UploadResult result = uploader.upload(artifactId, file);
 
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("operation", "artifact.upload");

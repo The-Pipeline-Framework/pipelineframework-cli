@@ -1,7 +1,12 @@
 package org.pipelineframework.cli;
 
+import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import org.pipelineframework.deployment.api.DeploymentException;
+import org.pipelineframework.deployment.api.DeploymentResult;
 import org.pipelineframework.deployment.api.DeploymentTargetProvider;
 import org.pipelineframework.deployment.core.DeploymentConfiguration;
 import org.pipelineframework.deployment.core.DeploymentEngine;
@@ -16,11 +22,10 @@ import org.pipelineframework.deployment.core.EnvironmentConfiguration;
 import org.pipelineframework.deployment.core.EnvironmentCredentialResolver;
 import org.pipelineframework.deployment.release.CredentialResolver;
 import org.pipelineframework.deployment.release.LoadedRelease;
-import org.pipelineframework.deployment.release.ReleaseLoader;
-import org.pipelineframework.deployment.target.cloud.CloudArtifactUploader;
-import org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration;
-import org.pipelineframework.deployment.target.cloud.CloudTargetProvider;
 import org.pipelineframework.deployment.target.local.LocalProcessTargetProvider;
+import org.pipelineframework.deployment.target.remote.RemoteArtifactUploader;
+import org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration;
+import org.pipelineframework.deployment.target.remote.RemoteHttpTargetProvider;
 import org.pipelineframework.orchestrator.release.PipelineReleaseArtifactDescriptor;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -28,15 +33,41 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
-@Command(mixinStandardHelpOptions = true, name = "deploy", description = "Deploy an already-produced immutable Release.")
+@Command(
+    mixinStandardHelpOptions = true,
+    name = "deploy",
+    description = "Deploy an already-produced immutable Release or build-to-deploy a compiled worker ZIP to a remote target.")
 final class DeployCommand implements Callable<Integer> {
     @Parameters(index = "0", description = "Named environment from tpf-deploy.yaml") private String environment;
-    @Option(names = "--release") private Path release;
+    @Option(
+        names = "--release",
+        description = "Path to pipeline-release.json (or template when used with --worker)")
+    private Path release;
     @Option(names = "--config", defaultValue = "tpf-deploy.yaml") private Path config;
     @Option(
         names = "--artifact",
         description = "Upload and verify a local artifact file before deploying (<artifactId>=<path>; repeatable)")
     private List<String> artifacts = new ArrayList<>();
+    @Option(
+        names = "--worker",
+        description = "Validate, upload, and deploy a compiled worker ZIP to a managed remote-http environment")
+    private Path worker;
+    @Option(names = "--release-version", description = "Override releaseVersion when deploying with --worker")
+    private String releaseVersion;
+    @Option(names = "--artifact-id", description = "Override worker artifactId when deploying with --worker")
+    private String artifactId;
+    @Option(names = "--entry-id", description = "Override deployment entryId when deploying with --worker")
+    private String entryId;
+    @Option(names = "--entry-class", description = "Override Lambda handler entryClass when deploying with --worker")
+    private String entryClass;
+    @Option(
+        names = "--contract",
+        description = "Cross-check compiled pipeline-contract.json against worker archive when deploying with --worker")
+    private Path contract;
+    @Option(
+        names = "--write-release",
+        description = "Write the synthesized s3:// pipeline-release.json to this path when deploying with --worker")
+    private Path writeRelease;
     @Option(names = "--output", defaultValue = "human") private String output;
     @Spec private CommandSpec spec;
 
@@ -56,50 +87,207 @@ final class DeployCommand implements Callable<Integer> {
         PrintWriter error = spec.commandLine().getErr();
         try {
             CliSupport.requireOutput(output);
-            Path descriptor = new ReleasePathLocator().locate(release);
-            DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
-            LoadedRelease releaseIdentity = new ReleaseLoader().load(descriptor);
-            if (artifacts != null && !artifacts.isEmpty()) {
-                uploadAndVerifyArtifacts(loadedConfiguration, releaseIdentity);
-            }
+            validateWorkerOptionCombinations();
+
             Map<String, DeploymentTargetProvider<?>> providers = Map.of(
                 "local-process", new LocalProcessTargetProvider(),
-                "tpf-cloud", new CloudTargetProvider());
+                RemoteHttpTargetProvider.TARGET_TYPE, new RemoteHttpTargetProvider());
             DeploymentEngine engine = new DeploymentEngine(CliSupport.JSON, providers, credentials);
-            var result = engine.deploy(environment, descriptor, Path.of(".tpf"), loadedConfiguration);
-            Map<String, Object> response = new LinkedHashMap<>();
-            response.put("operation", "deploy");
-            response.put("environment", environment);
-            response.put("status", result.status().name());
-            response.put("deploymentId", result.deploymentId());
-            response.put("descriptorDigest", releaseIdentity.descriptorDigest());
-            response.put("pipelineId", releaseIdentity.descriptor().pipelineId());
-            response.put("contractVersion", releaseIdentity.descriptor().contractVersion());
-            response.put("releaseVersion", releaseIdentity.descriptor().releaseVersion());
-            response.put("registration", result.registration().name());
-            response.put("physicalDeployment", result.physicalDeployment().name());
-            response.put("runtimeVerification", result.runtimeVerification().name());
-            response.put("activation", result.activation().name());
-            if (output.equals("json")) CliSupport.json(out, response);
-            else out.printf(
-                "%s deployment %s for %s/%s/%s (%s)%n",
-                result.status(), result.deploymentId(), response.get("pipelineId"), response.get("contractVersion"),
-                response.get("releaseVersion"), response.get("descriptorDigest"));
+
+            if (worker != null) {
+                return executeManagedWorkerDeploy(engine, out);
+            }
+
+            Path descriptor = new ReleasePathLocator().locate(release);
+            DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
+            EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
+            if (envConfig == null) {
+                throw new IllegalArgumentException("Unknown environment " + environment);
+            }
+            LoadedRelease releaseIdentity = engine.loadRelease(descriptor, envConfig);
+            if (artifacts != null && !artifacts.isEmpty()) {
+                uploadAndVerifyArtifacts(envConfig, releaseIdentity);
+            }
+            DeploymentResult result = engine.deploy(environment, releaseIdentity, Path.of(".tpf"), loadedConfiguration);
+            emitDeployOutput(out, result, releaseIdentity, null);
             return 0;
         } catch (Exception e) {
             return CliSupport.failure(e, error);
         }
     }
 
-    private void uploadAndVerifyArtifacts(DeploymentConfiguration loadedConfiguration, LoadedRelease releaseIdentity)
-        throws Exception {
+    private Integer executeManagedWorkerDeploy(DeploymentEngine engine, PrintWriter out) throws Exception {
+        DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
         EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
         if (envConfig == null) {
             throw new IllegalArgumentException("Unknown environment " + environment);
         }
-        if (!"tpf-cloud".equals(envConfig.targetType())) {
+        if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
             throw new IllegalArgumentException(
-                "--artifact upload is supported only for tpf-cloud environments; found target type "
+                "--worker requires a remote-http managed environment; found target type " + envConfig.targetType());
+        }
+        RemoteHttpTargetConfiguration remoteConfig =
+            CliSupport.JSON.convertValue(envConfig.targetConfiguration(), RemoteHttpTargetConfiguration.class);
+        if (!remoteConfig.isManaged()) {
+            throw new IllegalArgumentException(
+                "--worker requires a remote-http environment with mode MANAGED; found mode " + remoteConfig.mode());
+        }
+        Path targetPath = writeRelease == null ? null : writeRelease.toAbsolutePath().normalize();
+        if (targetPath != null) {
+            validateWriteReleasePath(targetPath);
+        }
+
+        Path originalWorker = worker.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(originalWorker)) {
+            throw new IllegalArgumentException("Worker archive does not exist: " + worker);
+        }
+
+        // Snapshot worker ZIP once so pre-flight validation and upload observe the exact same immutable bytes.
+        Path stagedWorker = Files.createTempFile("tpf-worker-deploy-", ".zip");
+        try {
+            Files.copy(originalWorker, stagedWorker, StandardCopyOption.REPLACE_EXISTING);
+
+            // 1. Local pre-flight validation BEFORE any network call.
+            RemoteWorkerReleaseBuilder.PreparedRemoteWorker prepared = new RemoteWorkerReleaseBuilder().prepare(
+                new RemoteWorkerReleaseBuilder.BuildOptions(
+                    stagedWorker, release, contract, releaseVersion, artifactId, entryId, entryClass, originalWorker));
+
+            // 2. Upload the validated worker snapshot via presigned intake.
+            RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
+            RemoteArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.workerZip());
+            if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Uploaded worker digest " + uploaded.artifactDigest()
+                        + " does not match local worker digest " + prepared.fileDigest().artifactDigest());
+            }
+            if (uploaded.versionId().isBlank()) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Worker upload returned no version ID; cannot pin the release artifact URI");
+            }
+            String pinnedArtifactUri = uploaded.pinnedArtifactUri();
+
+            // 3. Synthesize or rewrite clean schema-v2 s3://-only pipeline-release.json (never mutating --release).
+            byte[] remoteReleaseBytes = prepared.buildRemoteReleaseBytes(pinnedArtifactUri);
+            LoadedRelease releaseIdentity = DeploymentEngine.loadRemoteS3Release(remoteReleaseBytes, prepared.contract());
+            if (targetPath != null) {
+                if (targetPath.getParent() != null) {
+                    Files.createDirectories(targetPath.getParent());
+                }
+                validateWriteReleasePath(targetPath);
+                Files.write(targetPath, remoteReleaseBytes, LinkOption.NOFOLLOW_LINKS,
+                    StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            }
+
+            // 4. Register, deploy, poll to ACTIVATED, and emit Live URLs.
+            DeploymentResult result = engine.deployRemoteRelease(
+                environment, remoteReleaseBytes, Path.of(".tpf"), loadedConfiguration, prepared.contract());
+            emitDeployOutput(out, result, releaseIdentity, pinnedArtifactUri);
+            return 0;
+        } finally {
+            Files.deleteIfExists(stagedWorker);
+        }
+    }
+
+    private void validateWriteReleasePath(Path targetPath) throws IOException {
+        if (release != null && isSameFileOrPath(targetPath, release)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --release template in place");
+        }
+        if (isSameFileOrPath(targetPath, worker)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --worker archive");
+        }
+        if (config != null && isSameFileOrPath(targetPath, config)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --config file");
+        }
+        if (contract != null && isSameFileOrPath(targetPath, contract)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --contract file");
+        }
+        if (Files.isSymbolicLink(targetPath)) {
+            throw new IllegalArgumentException("--write-release must not be a symbolic link");
+        }
+    }
+
+    private static boolean isSameFileOrPath(Path left, Path right) throws IOException {
+        Path normalizedLeft = left.toAbsolutePath().normalize();
+        Path normalizedRight = right.toAbsolutePath().normalize();
+        if (normalizedLeft.equals(normalizedRight)) {
+            return true;
+        }
+        return Files.exists(normalizedLeft) && Files.exists(normalizedRight)
+            && Files.isSameFile(normalizedLeft, normalizedRight);
+    }
+
+    private void validateWorkerOptionCombinations() {
+        if (worker != null) {
+            if (artifacts != null && !artifacts.isEmpty()) {
+                throw new IllegalArgumentException("--worker cannot be combined with --artifact");
+            }
+            return;
+        }
+        if (releaseVersion != null || artifactId != null || entryId != null
+            || entryClass != null || contract != null || writeRelease != null) {
+            throw new IllegalArgumentException(
+                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker");
+        }
+    }
+
+    private void emitDeployOutput(
+        PrintWriter out,
+        DeploymentResult result,
+        LoadedRelease releaseIdentity,
+        String uploadedWorkerArtifactUri
+    ) throws Exception {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("operation", "deploy");
+        response.put("environment", environment);
+        response.put("status", result.status().name());
+        response.put("deploymentId", result.deploymentId());
+        response.put("descriptorDigest", releaseIdentity.descriptorDigest());
+        response.put("pipelineId", releaseIdentity.descriptor().pipelineId());
+        response.put("contractVersion", releaseIdentity.descriptor().contractVersion());
+        response.put("releaseVersion", releaseIdentity.descriptor().releaseVersion());
+        response.put("registration", result.registration().name());
+        response.put("physicalDeployment", result.physicalDeployment().name());
+        response.put("runtimeVerification", result.runtimeVerification().name());
+        response.put("activation", result.activation().name());
+        if (!result.applicationId().isBlank()) {
+            response.put("applicationId", result.applicationId());
+        }
+        if (!result.executionApiUrl().isBlank()) {
+            response.put("executionApiUrl", result.executionApiUrl());
+        }
+        if (!result.consoleExecutionUrl().isBlank()) {
+            response.put("consoleExecutionUrl", result.consoleExecutionUrl());
+        }
+        if (uploadedWorkerArtifactUri != null && !uploadedWorkerArtifactUri.isBlank()) {
+            response.put("artifactUri", uploadedWorkerArtifactUri);
+        }
+        if (output.equals("json")) {
+            CliSupport.json(out, response);
+        } else {
+            out.printf(
+                "%s deployment %s for %s/%s/%s (%s)%n",
+                result.status(), result.deploymentId(), response.get("pipelineId"), response.get("contractVersion"),
+                response.get("releaseVersion"), response.get("descriptorDigest"));
+            if (!result.executionApiUrl().isBlank()) {
+                out.printf("Execution API URL: %s%n", result.executionApiUrl());
+            }
+            if (!result.consoleExecutionUrl().isBlank()) {
+                out.printf("Console Execution URL: %s%n", result.consoleExecutionUrl());
+            }
+        }
+    }
+
+    private void uploadAndVerifyArtifacts(EnvironmentConfiguration envConfig, LoadedRelease releaseIdentity)
+        throws Exception {
+        if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
+            throw new IllegalArgumentException(
+                "--artifact upload is supported only for remote-http environments; found target type "
                     + envConfig.targetType());
         }
         Map<String, Path> requested = parseArtifactArguments(artifacts);
@@ -115,7 +303,7 @@ final class DeployCommand implements Callable<Integer> {
                 throw new IllegalArgumentException(
                     "Artifact " + artifactId + " is not declared in pipeline-release.json");
             }
-            CloudArtifactUploader.FileDigest localDigest = CloudArtifactUploader.digestFile(entry.getValue());
+            RemoteArtifactUploader.FileDigest localDigest = RemoteArtifactUploader.digestFile(entry.getValue());
             if (!declared.digest().equals(localDigest.artifactDigest())) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
@@ -123,13 +311,13 @@ final class DeployCommand implements Callable<Integer> {
                         + " does not match immutable pipeline-release.json digest " + declared.digest());
             }
         }
-        CloudTargetConfiguration cloudConfig =
-            CliSupport.JSON.convertValue(envConfig.targetConfiguration(), CloudTargetConfiguration.class);
-        CloudArtifactUploader uploader = new CloudArtifactUploader(cloudConfig, credentials);
+        RemoteHttpTargetConfiguration remoteConfig =
+            CliSupport.JSON.convertValue(envConfig.targetConfiguration(), RemoteHttpTargetConfiguration.class);
+        RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
         for (Map.Entry<String, Path> entry : requested.entrySet()) {
             String artifactId = entry.getKey();
             PipelineReleaseArtifactDescriptor declared = declaredById.get(artifactId);
-            CloudArtifactUploader.UploadResult uploaded = uploader.upload(artifactId, entry.getValue());
+            RemoteArtifactUploader.UploadResult uploaded = uploader.upload(artifactId, entry.getValue());
             verifyUploadedArtifactMatchesDescriptor(uploaded, declared);
         }
     }
@@ -142,7 +330,7 @@ final class DeployCommand implements Callable<Integer> {
                 throw new IllegalArgumentException(
                     "--artifact must use <artifactId>=<path>: " + raw);
             }
-            String artifactId = CloudArtifactUploader.validateArtifactId(raw.substring(0, separator).trim());
+            String artifactId = RemoteArtifactUploader.validateArtifactId(raw.substring(0, separator).trim());
             String pathText = raw.substring(separator + 1).trim();
             if (pathText.isEmpty()) {
                 throw new IllegalArgumentException("--artifact path is required for " + artifactId);
@@ -155,7 +343,7 @@ final class DeployCommand implements Callable<Integer> {
     }
 
     static void verifyUploadedArtifactMatchesDescriptor(
-        CloudArtifactUploader.UploadResult uploaded,
+        RemoteArtifactUploader.UploadResult uploaded,
         PipelineReleaseArtifactDescriptor declared
     ) throws DeploymentException {
         if (!declared.digest().equals(uploaded.artifactDigest())) {
@@ -165,26 +353,53 @@ final class DeployCommand implements Callable<Integer> {
                     + " does not match immutable pipeline-release.json digest " + declared.digest());
         }
         if (declared.uri() != null && declared.uri().startsWith("s3://")) {
-            if (!s3UriMatches(uploaded.artifactUri(), declared.uri())) {
+            String effectiveUri = uploaded.pinnedArtifactUri();
+            if (!s3UriMatches(effectiveUri, declared.uri())) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Uploaded artifact " + declared.artifactId() + " URI " + uploaded.artifactUri()
+                    "Uploaded artifact " + declared.artifactId() + " URI " + effectiveUri
                         + " does not match immutable pipeline-release.json URI " + declared.uri());
             }
         }
     }
 
     private static boolean s3UriMatches(String uploadedUri, String declaredUri) {
-        if (declaredUri.equals(uploadedUri)) {
+        String normalizedDeclared = normalizePercentEncodingCase(declaredUri);
+        String normalizedUploaded = normalizePercentEncodingCase(uploadedUri);
+        if (normalizedDeclared.equals(normalizedUploaded)) {
             return true;
         }
         // When the descriptor omits ?versionId=..., accept a version-pinned S3 URI for the exact same bucket/key.
-        if (!declaredUri.contains("?") && uploadedUri != null) {
-            int queryIndex = uploadedUri.indexOf('?');
-            if (queryIndex > 0 && declaredUri.equals(uploadedUri.substring(0, queryIndex))) {
+        if (!normalizedDeclared.contains("?") && normalizedUploaded != null) {
+            int queryIndex = normalizedUploaded.indexOf('?');
+            if (queryIndex > 0 && normalizedDeclared.equals(normalizedUploaded.substring(0, queryIndex))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String normalizePercentEncodingCase(String uri) {
+        if (uri == null || uri.indexOf('%') < 0) {
+            return uri;
+        }
+        StringBuilder normalized = new StringBuilder(uri.length());
+        for (int i = 0; i < uri.length(); i++) {
+            char ch = uri.charAt(i);
+            if (ch == '%' && i + 2 < uri.length()
+                && isHexDigit(uri.charAt(i + 1)) && isHexDigit(uri.charAt(i + 2))) {
+                normalized.append('%')
+                    .append(Character.toUpperCase(uri.charAt(i + 1)))
+                    .append(Character.toUpperCase(uri.charAt(i + 2)));
+                i += 2;
+            } else {
+                normalized.append(ch);
+            }
+        }
+        return normalized.toString();
+    }
+
+    private static boolean isHexDigit(char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
     }
 }

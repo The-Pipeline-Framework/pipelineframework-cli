@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated test-only Maven, OCI and Cloud endpoints; never used by publication clients."""
+"""Isolated test-only Maven, OCI and remote HTTP endpoints; never used by publication clients."""
 import base64
 import hashlib
 import http.server
@@ -69,17 +69,17 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 if type(self).polls <= 2:
                     self.respond(400, dict(error="authorization_pending" if type(self).polls == 1 else "slow_down"))
                 else:
-                    self.respond(200, dict(token_type="Bearer", access_token="fixture-cloud-token", refresh_token="fixture-refresh-secret", expires_in=3600))
+                    self.respond(200, dict(token_type="Bearer", access_token="fixture-remote-token", refresh_token="fixture-refresh-secret", expires_in=3600))
             elif fields.get("grant_type") == ["refresh_token"]:
                 state = (root / "refresh-state").read_text() if (root / "refresh-state").exists() else "ok"
                 if state != "ok": self.respond(400, dict(error=state))
                 elif fields.get("refresh_token") != ["fixture-refresh-secret"]: self.respond(400, dict(error="invalid_grant"))
-                else: self.respond(200, dict(token_type="Bearer", access_token="fixture-cloud-token", refresh_token="fixture-rotated-secret", expires_in=3600))
+                else: self.respond(200, dict(token_type="Bearer", access_token="fixture-remote-token", refresh_token="fixture-rotated-secret", expires_in=3600))
             elif fields.get("client_secret") == ["fixture-ci-secret"]:
-                self.respond(200, dict(token_type="Bearer", access_token="fixture-cloud-token", expires_in=3600))
+                self.respond(200, dict(token_type="Bearer", access_token="fixture-remote-token", expires_in=3600))
             else: self.respond(400, dict(error="access_denied"))
             return
-        if self.headers.get("Authorization") != "Bearer fixture-cloud-token":
+        if self.headers.get("Authorization") != "Bearer fixture-remote-token":
             self.respond(401, dict(error="unauthorized"))
             return
         if (root / "forbidden").exists():

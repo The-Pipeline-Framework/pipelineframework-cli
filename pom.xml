@@ -35,7 +35,7 @@
         <module>tpf-deployment-api</module>
         <module>tpf-deployment-core</module>
         <module>tpf-deployment-target-local</module>
-        <module>tpf-deployment-target-cloud</module>
+        <module>tpf-deployment-target-remote</module>
         <module>tpf-cli</module>
     </modules>
 

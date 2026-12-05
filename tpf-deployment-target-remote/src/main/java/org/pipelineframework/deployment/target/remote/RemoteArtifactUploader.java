@@ -1,4 +1,4 @@
-package org.pipelineframework.deployment.target.cloud;
+package org.pipelineframework.deployment.target.remote;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -6,9 +6,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -27,8 +29,8 @@ import org.pipelineframework.deployment.api.DeploymentException;
 import org.pipelineframework.deployment.release.Credential;
 import org.pipelineframework.deployment.release.CredentialResolver;
 
-/** Presigned immutable artifact intake client for TPF Cloud Regional Hosted environments. */
-public final class CloudArtifactUploader {
+/** Presigned immutable artifact intake client for remote HTTP deployment targets. */
+public final class RemoteArtifactUploader {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     static final String PRESIGN_PATH =
         "/api/v1/organizations/%s/applications/%s/environments/%s/artifacts/presign";
@@ -37,10 +39,10 @@ public final class CloudArtifactUploader {
     private static final String STATUS_UPLOAD_REQUIRED = "UPLOAD_REQUIRED";
     private static final Pattern ARTIFACT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
     private static final Set<String> RESTRICTED_HTTP_CLIENT_HEADERS =
-        Set.of("connection", "content-length", "expect", "host", "upgrade");
+        Set.of("authorization", "connection", "content-length", "expect", "host", "upgrade");
     private static final int STREAM_BUFFER_SIZE = 64 * 1024;
 
-    private final CloudTargetConfiguration configuration;
+    private final RemoteHttpTargetConfiguration configuration;
     private final CredentialResolver credentials;
     private final HttpClient httpClient;
 
@@ -79,16 +81,31 @@ public final class CloudArtifactUploader {
             versionId = versionId == null ? "" : versionId;
             artifactDigest = artifactDigest == null ? "" : artifactDigest;
         }
+
+        public String pinnedArtifactUri() {
+            if (artifactUri.isBlank() || versionId.isBlank()) {
+                return artifactUri;
+            }
+            if (artifactUri.contains("?versionId=") || artifactUri.contains("&versionId=")) {
+                return artifactUri;
+            }
+            String separator = artifactUri.contains("?") ? "&" : "?";
+            String encodedVersionId = URLEncoder.encode(versionId, StandardCharsets.UTF_8).replace("+", "%20");
+            return artifactUri + separator + "versionId=" + encodedVersionId;
+        }
     }
 
     private record StagedArtifact(Path snapshotFile, FileDigest digest) {}
 
-    public CloudArtifactUploader(CloudTargetConfiguration configuration, CredentialResolver credentials) {
-        this(configuration, credentials, HttpClient.newHttpClient());
+    public RemoteArtifactUploader(RemoteHttpTargetConfiguration configuration, CredentialResolver credentials) {
+        this(
+            configuration,
+            credentials,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build());
     }
 
-    CloudArtifactUploader(
-        CloudTargetConfiguration configuration,
+    RemoteArtifactUploader(
+        RemoteHttpTargetConfiguration configuration,
         CredentialResolver credentials,
         HttpClient httpClient
     ) {
@@ -192,17 +209,17 @@ public final class CloudArtifactUploader {
         boolean retriedAfterPreconditionFailed
     ) throws DeploymentException {
         JsonNode presignBody = requestPresign(artifactId, fileDigest);
-        String status = CloudTarget.requiredText(presignBody, "status");
-        String artifactUri = CloudTarget.requiredText(presignBody, "artifactUri");
-        String returnedDigest = CloudTarget.requiredText(presignBody, "artifactDigest");
+        String status = RemoteHttpTarget.requiredText(presignBody, "status");
+        String artifactUri = RemoteHttpTarget.requiredText(presignBody, "artifactUri");
+        String returnedDigest = RemoteHttpTarget.requiredText(presignBody, "artifactDigest");
         if (!fileDigest.artifactDigest().equals(returnedDigest)) {
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET,
-                "TPF Cloud presign response digest does not match local artifact digest");
+                "Remote presign response digest does not match local artifact digest");
         }
-        String bucket = CloudTarget.optionalText(presignBody, "bucket");
-        String key = CloudTarget.optionalText(presignBody, "key");
-        String versionId = CloudTarget.optionalText(presignBody, "versionId");
+        String bucket = RemoteHttpTarget.optionalText(presignBody, "bucket");
+        String key = RemoteHttpTarget.optionalText(presignBody, "key");
+        String versionId = RemoteHttpTarget.optionalText(presignBody, "versionId");
 
         if (STATUS_ALREADY_UPLOADED.equals(status)) {
             return new UploadResult(
@@ -217,15 +234,15 @@ public final class CloudArtifactUploader {
         }
         if (!STATUS_UPLOAD_REQUIRED.equals(status)) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Unexpected TPF Cloud presign status " + status);
+                DeploymentException.FailureClass.TARGET, "Unexpected remote presign status " + status);
         }
 
-        String method = CloudTarget.optionalText(presignBody, "method");
+        String method = RemoteHttpTarget.optionalText(presignBody, "method");
         if (!method.isBlank() && !"PUT".equalsIgnoreCase(method)) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Unsupported TPF Cloud presign upload method " + method);
+                DeploymentException.FailureClass.TARGET, "Unsupported remote presign upload method " + method);
         }
-        URI uploadUri = parseUploadUri(CloudTarget.requiredText(presignBody, "uploadUrl"));
+        URI uploadUri = parseUploadUri(RemoteHttpTarget.requiredText(presignBody, "uploadUrl"));
         Map<String, String> headers = parseUploadHeaders(presignBody.get("headers"));
         verifyPresignedChecksumHeader(headers, fileDigest);
 
@@ -263,18 +280,18 @@ public final class CloudArtifactUploader {
                 if (!expectedBase64.equals(provided)) {
                     throw new DeploymentException(
                         DeploymentException.FailureClass.TARGET,
-                        "TPF Cloud presign response x-amz-checksum-sha256 does not match local artifact digest");
+                        "Remote presign response x-amz-checksum-sha256 does not match local artifact digest");
                 }
             }
         }
     }
 
     private JsonNode requestPresign(String artifactId, FileDigest fileDigest) throws DeploymentException {
-        Credential.Bearer bearer = CloudTarget.resolveBearer(credentials, configuration.credential());
+        Credential.Bearer bearer = RemoteHttpTarget.resolveBearer(credentials, configuration.credential());
         String path = PRESIGN_PATH.formatted(
-            CloudTargetConfiguration.encodePathSegment(configuration.organization()),
-            CloudTargetConfiguration.encodePathSegment(configuration.application()),
-            CloudTargetConfiguration.encodePathSegment(configuration.environment()));
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.organization()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.application()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.environment()));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("artifactId", artifactId);
         payload.put("artifactDigest", fileDigest.artifactDigest());
@@ -298,26 +315,26 @@ public final class CloudArtifactUploader {
             if (response.statusCode() == 401 || response.statusCode() == 403) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.AUTHENTICATION,
-                    "TPF Cloud rejected artifact upload access; run tpf auth login or check the CI credential, organisation and deploy permission");
+                    "Remote target rejected artifact upload access; run tpf auth login or check the CI credential, organisation and deploy permission");
             }
             if (response.statusCode() == 409) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "TPF Cloud rejected artifact presign with HTTP 409 (immutable artifact digest or size conflict)");
+                    "Remote target rejected artifact presign with HTTP 409 (immutable artifact digest or size conflict)");
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "TPF Cloud artifact presign returned HTTP " + response.statusCode());
+                    "Remote artifact presign returned HTTP " + response.statusCode());
             }
             return JSON.readTree(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Cloud artifact presign request interrupted", e);
+                DeploymentException.FailureClass.TARGET, "Remote artifact presign request interrupted", e);
         } catch (IOException | tools.jackson.core.JacksonException e) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Cloud artifact presign request failed", e);
+                DeploymentException.FailureClass.TARGET, "Remote artifact presign request failed", e);
         }
     }
 
@@ -350,13 +367,13 @@ public final class CloudArtifactUploader {
     private static URI parseUploadUri(String rawUploadUrl) throws DeploymentException {
         try {
             URI uri = URI.create(rawUploadUrl);
-            CloudTargetConfiguration.validateEndpointUri(uri, "Presigned upload URL");
+            RemoteHttpTargetConfiguration.validateEndpointUri(uri, "Presigned upload URL");
             return uri;
         } catch (IllegalArgumentException e) {
             // Never include rawUploadUrl in the exception message.
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET,
-                "TPF Cloud returned an invalid or non-HTTPS presigned upload URL");
+                "Remote target returned an invalid or non-HTTPS presigned upload URL");
         }
     }
 
@@ -367,7 +384,7 @@ public final class CloudArtifactUploader {
         }
         if (!headersNode.isObject()) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "TPF Cloud presign response headers must be a JSON object");
+                DeploymentException.FailureClass.TARGET, "Remote presign response headers must be a JSON object");
         }
         Iterator<Map.Entry<String, JsonNode>> fields = headersNode.properties().iterator();
         while (fields.hasNext()) {
@@ -375,7 +392,7 @@ public final class CloudArtifactUploader {
             if (!entry.getValue().isString()) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "TPF Cloud presign response header value must be text for " + entry.getKey());
+                    "Remote presign response header value must be text for " + entry.getKey());
             }
             headers.put(entry.getKey(), entry.getValue().asString());
         }

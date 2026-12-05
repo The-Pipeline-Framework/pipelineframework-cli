@@ -32,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pipelineframework.config.pipeline.PipelineJson;
 import org.pipelineframework.deployment.api.DeploymentException;
 import org.pipelineframework.deployment.core.EnvironmentCredentialResolver;
-import org.pipelineframework.deployment.target.cloud.CloudArtifactUploader;
+import org.pipelineframework.deployment.target.remote.RemoteArtifactUploader;
 import org.pipelineframework.orchestrator.PipelineBundleCapabilities;
 import org.pipelineframework.orchestrator.PipelineBundleStepDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
@@ -42,7 +42,7 @@ import org.pipelineframework.release.producer.ReleaseArtifactInput;
 import org.pipelineframework.release.producer.ReleaseProductionRequest;
 import picocli.CommandLine;
 
-class ArtifactAndHostedDeployCommandTest {
+class ArtifactAndRemoteDeployCommandTest {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     @TempDir Path temporaryDirectory;
 
@@ -113,10 +113,9 @@ class ArtifactAndHostedDeployCommandTest {
         });
         server.start();
         try {
-            Path config = writeDeployConfig(port, "TPF_HOSTED", 1, 30);
-            var resolver = new EnvironmentCredentialResolver(Map.of("TPF_CLOUD_TOKEN", secretToken));
+            Path config = writeDeployConfig(port, "MANAGED", 1, 30);
+            var resolver = new EnvironmentCredentialResolver(Map.of("TPF_REMOTE_TOKEN", secretToken));
 
-            // 1. JSON output on first upload (UPLOAD_REQUIRED -> UPLOADED)
             StringWriter out1 = new StringWriter();
             StringWriter err1 = new StringWriter();
             int exit1 = new CommandLine(new ArtifactUploadCommand(resolver))
@@ -139,7 +138,6 @@ class ArtifactAndHostedDeployCommandTest {
             assertEquals(expectedDigest, json.path("artifactDigest").asString());
             assertEquals("v1", json.path("versionId").asString());
 
-            // 2. Human output on replay (ALREADY_UPLOADED -> skips PUT)
             StringWriter out2 = new StringWriter();
             StringWriter err2 = new StringWriter();
             int exit2 = new CommandLine(new ArtifactUploadCommand(resolver))
@@ -148,7 +146,7 @@ class ArtifactAndHostedDeployCommandTest {
                 .execute("staging", "--file", workerZip.toString(), "--artifact-id", "work-and-recovery",
                     "--config", config.toString(), "--output", "human");
             assertEquals(0, exit2, err2.toString());
-            assertEquals(1, putCalls.get()); // No second PUT!
+            assertEquals(1, putCalls.get());
             assertTrue(out2.toString().startsWith("ALREADY_UPLOADED work-and-recovery -> s3://"));
             assertFalse(out2.toString().contains(secretToken));
             assertFalse(out2.toString().contains(secretSignature));
@@ -162,8 +160,8 @@ class ArtifactAndHostedDeployCommandTest {
         Path workerZip = createZip(temporaryDirectory.resolve("worker.zip"), "worker.txt", "immutable-worker-content");
         Path descriptorPath = produceRelease(workerZip);
         byte[] originalDescriptorBytes = Files.readAllBytes(descriptorPath);
-        String workerDigest = CloudArtifactUploader.digestFile(workerZip).artifactDigest();
-        String secretToken = "tpf_tok_hosted_deploy_secret";
+        String workerDigest = RemoteArtifactUploader.digestFile(workerZip).artifactDigest();
+        String secretToken = "tpf_tok_remote_deploy_secret";
 
         List<String> callOrder = Collections.synchronizedList(new ArrayList<>());
         AtomicReference<byte[]> postedDescriptorBytes = new AtomicReference<>();
@@ -193,10 +191,10 @@ class ArtifactAndHostedDeployCommandTest {
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
         });
-        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/deployments/dep-hosted-42/resume", exchange -> {
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/deployments/dep-managed-42/resume", exchange -> {
             callOrder.add("resume");
             exchange.getRequestBody().readAllBytes();
-            byte[] response = "{\"deploymentId\":\"dep-hosted-42\",\"status\":\"ACTIVATED\",\"activationId\":\"act-42\"}"
+            byte[] response = "{\"deploymentId\":\"dep-managed-42\",\"status\":\"ACTIVATED\",\"activationId\":\"act-42\"}"
                 .getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, response.length);
             exchange.getResponseBody().write(response);
@@ -204,9 +202,9 @@ class ArtifactAndHostedDeployCommandTest {
         });
         server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/deployments", exchange -> {
             callOrder.add("deploy");
-            assertEquals("TPF_HOSTED", exchange.getRequestHeaders().getFirst("X-TPF-Deployment-Mode"));
+            assertEquals("MANAGED", exchange.getRequestHeaders().getFirst("X-TPF-Deployment-Mode"));
             postedDescriptorBytes.set(exchange.getRequestBody().readAllBytes());
-            byte[] response = "{\"deploymentId\":\"dep-hosted-42\",\"status\":\"WAITING_FOR_WORKER\"}"
+            byte[] response = "{\"deploymentId\":\"dep-managed-42\",\"status\":\"WAITING_FOR_WORKER\"}"
                 .getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(202, response.length);
             exchange.getResponseBody().write(response);
@@ -214,8 +212,8 @@ class ArtifactAndHostedDeployCommandTest {
         });
         server.start();
         try {
-            Path config = writeDeployConfig(port, "TPF_HOSTED", 1, 30);
-            var resolver = new EnvironmentCredentialResolver(Map.of("TPF_CLOUD_TOKEN", secretToken));
+            Path config = writeDeployConfig(port, "MANAGED", 1, 30);
+            var resolver = new EnvironmentCredentialResolver(Map.of("TPF_REMOTE_TOKEN", secretToken));
 
             StringWriter out = new StringWriter();
             StringWriter err = new StringWriter();
@@ -230,20 +228,18 @@ class ArtifactAndHostedDeployCommandTest {
 
             assertEquals(0, exit, err.toString());
             assertEquals(List.of("presign", "s3-put", "deploy", "resume"), callOrder);
-            // HP-2 invariant: immutable descriptor on disk and on wire is bit-for-bit unmodified!
             assertArrayEquals(originalDescriptorBytes, Files.readAllBytes(descriptorPath));
             assertArrayEquals(originalDescriptorBytes, postedDescriptorBytes.get());
 
             JsonNode result = JSON.readTree(out.toString());
             assertEquals("ACTIVATED", result.path("status").asString());
-            assertEquals("dep-hosted-42", result.path("deploymentId").asString());
+            assertEquals("dep-managed-42", result.path("deploymentId").asString());
             assertEquals("COMPLETED", result.path("registration").asString());
             assertEquals("COMPLETED", result.path("physicalDeployment").asString());
             assertEquals("COMPLETED", result.path("runtimeVerification").asString());
             assertEquals("COMPLETED", result.path("activation").asString());
             assertFalse(out.toString().contains(secretToken));
 
-            // Tampered artifact file fails fast BEFORE calling presign or deploy and never mutates descriptor!
             Path wrongZip = createZip(temporaryDirectory.resolve("tampered.zip"), "worker.txt", "different-content");
             callOrder.clear();
             StringWriter badOut = new StringWriter();
@@ -272,21 +268,56 @@ class ArtifactAndHostedDeployCommandTest {
             "work-and-recovery", "lambda-zip",
             "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
             digest, List.of(), List.of());
-        var matchingExact = new CloudArtifactUploader.UploadResult(
+        var matchingExact = new RemoteArtifactUploader.UploadResult(
             "UPLOADED", "work-and-recovery",
             "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
             "tpf-bucket", "key", "", digest, 100);
-        var matchingVersioned = new CloudArtifactUploader.UploadResult(
+        var matchingVersioned = new RemoteArtifactUploader.UploadResult(
             "ALREADY_UPLOADED", "work-and-recovery",
             "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip?versionId=v1",
             "tpf-bucket", "key", "v1", digest, 100);
-        var wrongBucket = new CloudArtifactUploader.UploadResult(
+        var wrongBucket = new RemoteArtifactUploader.UploadResult(
             "UPLOADED", "work-and-recovery",
             "s3://other-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
             "other-bucket", "key", "", digest, 100);
 
         DeployCommand.verifyUploadedArtifactMatchesDescriptor(matchingExact, declaredUnversioned);
         DeployCommand.verifyUploadedArtifactMatchesDescriptor(matchingVersioned, declaredUnversioned);
+
+        var declaredPinned = new PipelineReleaseArtifactDescriptor(
+            "work-and-recovery", "lambda-zip",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip?versionId=v1",
+            digest, List.of(), List.of());
+        var uploadedWithMatchingVersion = new RemoteArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1", digest, 100);
+        var uploadedWithDifferentVersion = new RemoteArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v2", digest, 100);
+        DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedWithMatchingVersion, declaredPinned);
+        assertThrows(
+            DeploymentException.class,
+            () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedWithDifferentVersion, declaredPinned));
+
+        var declaredLowerEscape = new PipelineReleaseArtifactDescriptor(
+            "work-and-recovery", "lambda-zip",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip?versionId=v1%2fab",
+            digest, List.of(), List.of());
+        var uploadedUpperEscape = new RemoteArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1/ab", digest, 100);
+        var uploadedDifferentCaseValue = new RemoteArtifactUploader.UploadResult(
+            "UPLOADED", "work-and-recovery",
+            "s3://tpf-bucket/tpf/releases/p1/hash/workers/work-and-recovery/function.zip",
+            "tpf-bucket", "key", "v1/AB", digest, 100);
+        DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedUpperEscape, declaredLowerEscape);
+        assertThrows(
+            DeploymentException.class,
+            () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(uploadedDifferentCaseValue, declaredLowerEscape));
+
         DeploymentException uriMismatch = assertThrows(
             DeploymentException.class,
             () -> DeployCommand.verifyUploadedArtifactMatchesDescriptor(wrongBucket, declaredUnversioned));
@@ -304,13 +335,13 @@ class ArtifactAndHostedDeployCommandTest {
               staging:
                 resolverProfile: default
                 target:
-                  type: tpf-cloud
+                  type: remote-http
                   endpoint: http://127.0.0.1:%d
                   organization: acme
                   application: orders
                   environment: staging
                   mode: %s
-                  credential: env:TPF_CLOUD_TOKEN
+                  credential: env:TPF_REMOTE_TOKEN
                   pollIntervalSeconds: %d
                   timeoutSeconds: %d
             """.formatted(port, mode, pollIntervalSeconds, timeoutSeconds));

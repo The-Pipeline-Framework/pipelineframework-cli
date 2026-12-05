@@ -35,9 +35,9 @@ python3 scripts/test-container-workflow.py --image tpf-tested
 
 Build after `mvn verify`. The test starts from only `pipeline-release.json` in each working directory, mounts
 external resolver/deployment configuration read-only, starts with an empty persistent cache, and exercises
-Maven and OCI authentication, JSON verification, exact-byte Cloud registration and missing Cloud credentials
+Maven and OCI authentication, JSON verification, exact-byte remote registration and missing remote credentials
 inside the CLI image. A separate Python container supplies controlled protocol fixtures; this is not a live
-private Cloud deployment test. The fixture container is removed after the test.
+remote deployment test. The fixture container is removed after the test.
 
 `publish-container.yml` runs only for trusted `main` pushes/manual runs and published non-prerelease tags whose
 commits are merged into `main` and whose names match the non-snapshot Maven version. An unprivileged Java 25 job
@@ -76,8 +76,8 @@ python3 scripts/test-container-workflow.py --executable tpf-cli/target/tpf --rep
 
 The shared fixture suite also accepts `--java-jar` and `--image`. Native execution removes Java and Docker from the
 client's search path. It proves JSON/YAML, Maven/OCI/file resolution, credential helpers, human device login and refresh,
-CI service credentials, TLS verification, authentication failures and unchanged descriptor submission. Private Cloud
-and identity APIs still need to exist for actual deployment.
+CI service credentials, TLS verification, authentication failures and unchanged descriptor submission. Remote
+control-plane and identity APIs still need to exist for actual deployment.
 
 Native Build Tools 1.1.13 compiles the plain-Java CLI using Mandrel 25.0.4.1-Final. Reviewed reflection/resource metadata
 lives under `META-INF/native-image`; JVM fallback is disabled. JReleaser 1.26.0 packages tested platform-specific
@@ -118,7 +118,7 @@ The public `The-Pipeline-Framework/homebrew-tap` repository is the publication d
    Give it **Repository contents: read and write**. Metadata read access is implicit. Disable webhooks and leave
    other optional permissions unset; this App only commits formulae.
 2. Install it on **selected repositories**, selecting **only homebrew-tap**. Registering an App does not install it.
-   Do not reuse a broadly installed Cloud or coordinator App.
+   Do not reuse a broadly installed service or coordinator App.
 3. Open the App's General settings and generate a private key. Download the PEM file and store it securely;
    do not commit it. The App ID is different from the OAuth Client ID and the installation ID.
 4. Configure the variable and secret on **pipelineframework-cli**, which runs publication, rather than the tap.

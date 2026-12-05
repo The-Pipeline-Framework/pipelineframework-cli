@@ -1,8 +1,9 @@
-package org.pipelineframework.deployment.target.cloud;
+package org.pipelineframework.deployment.target.remote;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -26,20 +27,23 @@ import org.pipelineframework.deployment.release.Credential;
 import org.pipelineframework.deployment.release.CredentialReference;
 import org.pipelineframework.deployment.release.VerifiedRelease;
 
-final class CloudTarget implements DeploymentTarget {
+final class RemoteHttpTarget implements DeploymentTarget {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private static final Duration MAX_REQUEST_TIMEOUT = Duration.ofSeconds(60);
     static final String RELEASE_MEDIA_TYPE = "application/vnd.tpf.pipeline-release+json";
     static final String DEPLOYMENT_PATH = "/api/v1/organizations/%s/applications/%s/environments/%s/deployments";
     static final String RESUME_PATH = DEPLOYMENT_PATH + "/%s/resume";
+    static final String EXECUTION_API_PATH =
+        "/api/v1/organizations/%s/applications/%s/environments/%s/executions?deploymentId=%s";
+    static final String CONSOLE_EXECUTION_PATH = "/applications/%s/deployments/%s/executions";
     static final String STATUS_REGISTERED = "REGISTERED";
     static final String STATUS_ACTIVATED = "ACTIVATED";
     static final String STATUS_WAITING_FOR_WORKER = "WAITING_FOR_WORKER";
     static final String STATUS_WAITING_FOR_ROUTING = "WAITING_FOR_ROUTING";
     static final String STATUS_PENDING_ATTACHMENT = "PENDING_ATTACHMENT";
-    private static final Set<String> HOSTED_POLLING_STATUSES = Set.of(
+    private static final Set<String> MANAGED_POLLING_STATUSES = Set.of(
         STATUS_REGISTERED, STATUS_WAITING_FOR_WORKER, STATUS_WAITING_FOR_ROUTING, STATUS_PENDING_ATTACHMENT);
-    private static final Set<String> HOSTED_INITIAL_STATUSES = Set.of(
+    private static final Set<String> MANAGED_INITIAL_STATUSES = Set.of(
         STATUS_ACTIVATED, STATUS_WAITING_FOR_WORKER, STATUS_WAITING_FOR_ROUTING,
         STATUS_PENDING_ATTACHMENT, STATUS_REGISTERED);
 
@@ -50,7 +54,7 @@ final class CloudTarget implements DeploymentTarget {
 
     private record JsonResponse(int statusCode, JsonNode body) {}
 
-    private final CloudTargetConfiguration configuration;
+    private final RemoteHttpTargetConfiguration configuration;
     private final DeploymentServices services;
     private final HttpClient httpClient;
     private final Clock clock;
@@ -58,15 +62,22 @@ final class CloudTarget implements DeploymentTarget {
     private String deploymentId = "";
     private String remoteStatus = "";
     private String activationId = "";
-    private boolean awaitingRegionalActivation;
+    private String applicationId = "";
+    private String executionApiPath = "";
+    private String consoleExecutionPath = "";
+    private boolean awaitingManagedActivation;
 
-    CloudTarget(CloudTargetConfiguration configuration, DeploymentServices services) {
-        this(configuration, services, HttpClient.newHttpClient(), Clock.systemUTC(),
+    RemoteHttpTarget(RemoteHttpTargetConfiguration configuration, DeploymentServices services) {
+        this(
+            configuration,
+            services,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+            Clock.systemUTC(),
             delay -> Thread.sleep(Math.max(1L, delay.toMillis())));
     }
 
-    CloudTarget(
-        CloudTargetConfiguration configuration,
+    RemoteHttpTarget(
+        RemoteHttpTargetConfiguration configuration,
         DeploymentServices services,
         HttpClient httpClient,
         Clock clock,
@@ -81,16 +92,16 @@ final class CloudTarget implements DeploymentTarget {
 
     @Override
     public DeploymentPlan plan(VerifiedRelease release, DeploymentRequest request) {
-        return new DeploymentPlan(release, request, "tpf-cloud");
+        return new DeploymentPlan(release, request, RemoteHttpTargetProvider.TARGET_TYPE);
     }
 
     @Override
     public ReleaseRegistration register(DeploymentPlan plan) throws DeploymentException {
         Credential.Bearer bearer = resolveBearer(services.credentials(), configuration.credential());
         String path = DEPLOYMENT_PATH.formatted(
-            CloudTargetConfiguration.encodePathSegment(configuration.organization()),
-            CloudTargetConfiguration.encodePathSegment(configuration.application()),
-            CloudTargetConfiguration.encodePathSegment(configuration.environment()));
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.organization()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.application()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.environment()));
         HttpRequest request = HttpRequest.newBuilder(configuration.endpointUri(path))
             .timeout(MAX_REQUEST_TIMEOUT)
             .header("Authorization", "Bearer " + bearer.token())
@@ -103,31 +114,35 @@ final class CloudTarget implements DeploymentTarget {
         JsonNode body = response.body();
         String receivedDeploymentId = requiredText(body, "deploymentId");
         String status = requiredText(body, "status");
-        boolean needsRegionalPolling = false;
-        if (configuration.isHosted()) {
+        boolean needsManagedPolling = false;
+        if (configuration.isManaged()) {
             rejectWorkerFailureIfPresent(body, receivedDeploymentId, status);
-            if (!HOSTED_INITIAL_STATUSES.contains(status)) {
+            if (!MANAGED_INITIAL_STATUSES.contains(status)) {
                 throw new DeploymentException(
-                    DeploymentException.FailureClass.TARGET, "Unexpected TPF Cloud deployment status " + status);
+                    DeploymentException.FailureClass.TARGET, "Unexpected remote deployment status " + status);
             }
             if (!STATUS_ACTIVATED.equals(status)) {
-                // Distinguish regional hosted 202 acceptance (even with REGISTERED) from legacy 201 REGISTERED.
-                needsRegionalPolling = response.statusCode() == 202 || !STATUS_REGISTERED.equals(status);
+                // Distinguish managed 202 acceptance (even with REGISTERED) from synchronous 201 REGISTERED.
+                needsManagedPolling = response.statusCode() == 202 || !STATUS_REGISTERED.equals(status);
             }
         } else if (!STATUS_REGISTERED.equals(status)) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Unexpected TPF Cloud deployment status " + status);
+                DeploymentException.FailureClass.TARGET, "Unexpected remote deployment status " + status);
         }
         this.deploymentId = receivedDeploymentId;
         this.remoteStatus = status;
         this.activationId = optionalText(body, "activationId");
-        this.awaitingRegionalActivation = needsRegionalPolling;
+        this.applicationId = "";
+        this.executionApiPath = "";
+        this.consoleExecutionPath = "";
+        captureExecutionMetadata(body);
+        this.awaitingManagedActivation = needsManagedPolling;
         return new ReleaseRegistration(receivedDeploymentId, StageState.COMPLETED);
     }
 
     @Override
     public PhysicalDeployment materialize(DeploymentPlan plan, ReleaseRegistration registration) throws DeploymentException {
-        if (!configuration.isHosted() || (!awaitingRegionalActivation && STATUS_REGISTERED.equals(remoteStatus))) {
+        if (!configuration.isManaged() || (!awaitingManagedActivation && STATUS_REGISTERED.equals(remoteStatus))) {
             return new PhysicalDeployment(registration.identifier(), StageState.NOT_REQUESTED);
         }
         if (STATUS_ACTIVATED.equals(remoteStatus)) {
@@ -148,7 +163,7 @@ final class CloudTarget implements DeploymentTarget {
                 Thread.currentThread().interrupt();
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Cloud deployment polling interrupted for " + deploymentId, e);
+                    "Remote deployment polling interrupted for " + deploymentId, e);
             }
             Duration remainingAfterSleep = Duration.between(clock.instant(), deadline);
             if (!remainingAfterSleep.isPositive()) {
@@ -164,45 +179,49 @@ final class CloudTarget implements DeploymentTarget {
 
     @Override
     public RuntimeVerification verifyRuntime(DeploymentPlan plan, PhysicalDeployment deployment) {
-        if (!configuration.isHosted()) {
-            return new RuntimeVerification(StageState.NOT_REQUESTED, "Customer-managed physical deployment");
+        if (!configuration.isManaged()) {
+            return new RuntimeVerification(StageState.NOT_REQUESTED, "Self-managed physical deployment");
         }
         if (STATUS_ACTIVATED.equals(remoteStatus)) {
-            return new RuntimeVerification(StageState.COMPLETED, "TPF Cloud hosted deployment verified and routed");
+            return new RuntimeVerification(StageState.COMPLETED, "Managed remote deployment verified and routed");
         }
-        return new RuntimeVerification(StageState.NOT_REQUESTED, "Hosted release registered with TPF Cloud");
+        return new RuntimeVerification(StageState.NOT_REQUESTED, "Managed release registered with remote target");
     }
 
     @Override
     public DeploymentResult activate(DeploymentPlan plan, RuntimeVerification verification) {
-        if (configuration.isHosted() && STATUS_ACTIVATED.equals(remoteStatus)) {
+        String resolvedExecutionApiUrl = resolveExecutionApiUrl();
+        String resolvedConsoleExecutionUrl = resolveConsoleExecutionUrl();
+        if (configuration.isManaged() && STATUS_ACTIVATED.equals(remoteStatus)) {
             String message = activationId.isBlank()
-                ? "Release deployed and activated on TPF Cloud"
-                : "Release deployed and activated on TPF Cloud (activation " + activationId + ")";
+                ? "Release deployed and activated on remote target"
+                : "Release deployed and activated on remote target (activation " + activationId + ")";
             return new DeploymentResult(
                 deploymentId, DeploymentStatus.ACTIVATED,
                 StageState.COMPLETED, StageState.COMPLETED, StageState.COMPLETED, StageState.COMPLETED,
-                message);
+                message, applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
         }
-        if (configuration.isHosted()) {
+        if (configuration.isManaged()) {
             return new DeploymentResult(
                 deploymentId, DeploymentStatus.REGISTERED,
                 StageState.COMPLETED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED,
-                "Release and hosted Deployment registered with TPF Cloud");
+                "Release and managed Deployment registered with remote target",
+                applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
         }
         return new DeploymentResult(
             deploymentId, DeploymentStatus.REGISTERED,
             StageState.COMPLETED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED, StageState.NOT_REQUESTED,
-            "Release and customer-managed Deployment registered with TPF Cloud");
+            "Release and self-managed Deployment registered with remote target",
+            applicationId, resolvedExecutionApiUrl, resolvedConsoleExecutionUrl);
     }
 
     private void resumeDeployment(Duration requestTimeout) throws DeploymentException {
         Credential.Bearer bearer = resolveBearer(services.credentials(), configuration.credential());
         String path = RESUME_PATH.formatted(
-            CloudTargetConfiguration.encodePathSegment(configuration.organization()),
-            CloudTargetConfiguration.encodePathSegment(configuration.application()),
-            CloudTargetConfiguration.encodePathSegment(configuration.environment()),
-            CloudTargetConfiguration.encodePathSegment(deploymentId));
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.organization()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.application()),
+            RemoteHttpTargetConfiguration.encodePathSegment(configuration.environment()),
+            RemoteHttpTargetConfiguration.encodePathSegment(deploymentId));
         HttpRequest request = HttpRequest.newBuilder(configuration.endpointUri(path))
             .timeout(requestTimeout)
             .header("Authorization", "Bearer " + bearer.token())
@@ -214,21 +233,101 @@ final class CloudTarget implements DeploymentTarget {
         if (!returnedId.isBlank() && !returnedId.equals(deploymentId)) {
             throw new DeploymentException(
                 DeploymentException.FailureClass.TARGET,
-                "TPF Cloud resume response returned mismatched deploymentId " + returnedId);
+                "Remote deployment resume response returned mismatched deploymentId " + returnedId);
         }
         String status = requiredText(body, "status");
         rejectWorkerFailureIfPresent(body, deploymentId, status);
-        if (!STATUS_ACTIVATED.equals(status) && !HOSTED_POLLING_STATUSES.contains(status)) {
+        if (!STATUS_ACTIVATED.equals(status) && !MANAGED_POLLING_STATUSES.contains(status)) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.TARGET, "Unexpected TPF Cloud deployment status " + status);
+                DeploymentException.FailureClass.TARGET, "Unexpected remote deployment status " + status);
         }
         this.remoteStatus = status;
         if (STATUS_ACTIVATED.equals(status)) {
-            this.awaitingRegionalActivation = false;
+            this.awaitingManagedActivation = false;
         }
         String returnedActivation = optionalText(body, "activationId");
         if (!returnedActivation.isBlank()) {
             this.activationId = returnedActivation;
+        }
+        captureExecutionMetadata(body);
+    }
+
+    private void captureExecutionMetadata(JsonNode body) {
+        String returnedApplicationId = optionalText(body, "applicationId");
+        if (!returnedApplicationId.isBlank()) {
+            this.applicationId = returnedApplicationId;
+        }
+        String returnedExecutionApiPath = optionalText(body, "executionApiPath");
+        if (!returnedExecutionApiPath.isBlank()) {
+            this.executionApiPath = returnedExecutionApiPath;
+        }
+        String returnedConsoleExecutionPath = optionalText(body, "consoleExecutionPath");
+        if (!returnedConsoleExecutionPath.isBlank()) {
+            this.consoleExecutionPath = returnedConsoleExecutionPath;
+        }
+    }
+
+    private String resolveExecutionApiUrl() {
+        if (!executionApiPath.isBlank()) {
+            String resolved = resolveLiveUrl(executionApiPath);
+            if (!resolved.isBlank()) {
+                return resolved;
+            }
+        }
+        if (configuration.isManaged() && !deploymentId.isBlank()) {
+            String fallbackPath = EXECUTION_API_PATH.formatted(
+                RemoteHttpTargetConfiguration.encodePathSegment(configuration.organization()),
+                RemoteHttpTargetConfiguration.encodePathSegment(configuration.application()),
+                RemoteHttpTargetConfiguration.encodePathSegment(configuration.environment()),
+                RemoteHttpTargetConfiguration.encodePathSegment(deploymentId));
+            return configuration.endpointUri(fallbackPath).toASCIIString();
+        }
+        return "";
+    }
+
+    private String resolveConsoleExecutionUrl() {
+        if (!consoleExecutionPath.isBlank()) {
+            String resolved = resolveLiveUrl(consoleExecutionPath);
+            if (!resolved.isBlank()) {
+                return resolved;
+            }
+        }
+        if (configuration.isManaged() && !applicationId.isBlank() && !deploymentId.isBlank()) {
+            String fallbackPath = CONSOLE_EXECUTION_PATH.formatted(
+                RemoteHttpTargetConfiguration.encodePathSegment(applicationId),
+                RemoteHttpTargetConfiguration.encodePathSegment(deploymentId));
+            return configuration.endpointUri(fallbackPath).toASCIIString();
+        }
+        return "";
+    }
+
+    private String resolveLiveUrl(String pathOrUrl) {
+        String trimmed = pathOrUrl == null ? "" : pathOrUrl.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        try {
+            if (trimmed.startsWith("//")) {
+                URI authorityUri = URI.create(configuration.endpoint().getScheme() + ":" + trimmed);
+                if (authorityUri.getRawAuthority() == null || authorityUri.getRawAuthority().isBlank()) {
+                    return "";
+                }
+                RemoteHttpTargetConfiguration.validateEndpointUri(authorityUri, "Remote deployment live URL");
+                return authorityUri.toASCIIString();
+            }
+            URI parsed = URI.create(trimmed);
+            String scheme = parsed.getScheme();
+            if (scheme != null) {
+                if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                    return "";
+                }
+                RemoteHttpTargetConfiguration.validateEndpointUri(parsed, "Remote deployment live URL");
+                return parsed.toASCIIString();
+            }
+            return configuration.endpointUri(trimmed).toASCIIString();
+        } catch (IllegalArgumentException ignored) {
+            // Optional Live URL metadata must never fail an already-activated remote deployment.
+            return "";
         }
     }
 
@@ -236,7 +335,7 @@ final class CloudTarget implements DeploymentTarget {
         return new DeploymentException(
             DeploymentException.FailureClass.TARGET,
             "Timed out after " + configuration.timeoutSeconds()
-                + "s waiting for TPF Cloud hosted deployment " + deploymentId
+                + "s waiting for managed remote deployment " + deploymentId
                 + " to reach ACTIVATED (last status: " + remoteStatus + ")");
     }
 
@@ -246,23 +345,23 @@ final class CloudTarget implements DeploymentTarget {
             if (response.statusCode() == 401 || response.statusCode() == 403) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.AUTHENTICATION,
-                    "TPF Cloud rejected deployment access; run tpf auth login or check the CI credential, organisation and deploy permission");
+                    "Remote target rejected deployment access; run tpf auth login or check the CI credential, organisation and deploy permission");
             }
             if (response.statusCode() == 409) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "TPF Cloud rejected " + operation + " with HTTP 409 (immutable Release or deployment conflict)");
+                    "Remote target rejected " + operation + " with HTTP 409 (immutable Release or deployment conflict)");
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new DeploymentException(
-                    DeploymentException.FailureClass.TARGET, "TPF Cloud returned HTTP " + response.statusCode());
+                    DeploymentException.FailureClass.TARGET, "Remote target returned HTTP " + response.statusCode());
             }
             return new JsonResponse(response.statusCode(), JSON.readTree(response.body()));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Cloud request interrupted", e);
+            throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Remote request interrupted", e);
         } catch (IOException e) {
-            throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Cloud request failed", e);
+            throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Remote request failed", e);
         }
     }
 
@@ -275,17 +374,17 @@ final class CloudTarget implements DeploymentTarget {
             credential = resolver.resolve(new CredentialReference(credentialName))
                 .orElseThrow(() -> new DeploymentException(
                     DeploymentException.FailureClass.AUTHENTICATION,
-                    "Cloud credentials are unavailable; run tpf auth login for a human session or configure the CI OAuth or env: credential source"));
+                    "Remote credentials are unavailable; run tpf auth login for a human session or configure the CI OAuth or env: credential source"));
         } catch (DeploymentException e) {
             throw e;
         } catch (RuntimeException failure) {
             throw new DeploymentException(
                 DeploymentException.FailureClass.AUTHENTICATION,
-                "Cloud credential acquisition failed; retry, run tpf auth login, or check the injected CI credential source");
+                "Remote credential acquisition failed; retry, run tpf auth login, or check the injected CI credential source");
         }
         if (!(credential instanceof Credential.Bearer bearer)) {
             throw new DeploymentException(
-                DeploymentException.FailureClass.AUTHENTICATION, "TPF Cloud requires a bearer credential");
+                DeploymentException.FailureClass.AUTHENTICATION, "Remote HTTP target requires a bearer credential");
         }
         return bearer;
     }
@@ -300,7 +399,7 @@ final class CloudTarget implements DeploymentTarget {
         String stackStatus = optionalText(failure, "stackStatus");
         String reason = optionalText(failure, "reason");
         String code = !errorCode.isBlank() ? errorCode : stackStatus;
-        StringBuilder message = new StringBuilder("TPF Cloud hosted deployment ")
+        StringBuilder message = new StringBuilder("Managed remote deployment ")
             .append(deploymentId)
             .append(" failed during ")
             .append(status);
@@ -331,7 +430,8 @@ final class CloudTarget implements DeploymentTarget {
         JsonNode child = node.path(field);
         String value = child.isString() ? child.asString("") : "";
         if (value.isBlank()) {
-            throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Cloud response is missing " + field);
+            throw new DeploymentException(
+                DeploymentException.FailureClass.TARGET, "Remote response is missing " + field);
         }
         return value;
     }

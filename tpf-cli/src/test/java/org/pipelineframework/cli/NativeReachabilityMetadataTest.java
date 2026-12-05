@@ -101,19 +101,23 @@ class NativeReachabilityMetadataTest {
         assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DevCommand").path("fields").spliterator(), false)
             .anyMatch(field -> "timeout".equals(field.path("name").asString())),
             "Native metadata must register DevCommand.timeout");
-        var cloudConfig = org.pipelineframework.deployment.target.cloud.CloudTargetConfiguration.class;
-        var constructors = StreamSupport.stream(registration(metadata, cloudConfig.getName()).path("methods").spliterator(), false)
+        var remoteConfig = org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration.class;
+        var constructors = StreamSupport.stream(registration(metadata, remoteConfig.getName()).path("methods").spliterator(), false)
             .filter(method -> "<init>".equals(method.path("name").asString()))
             .map(method -> StreamSupport.stream(method.path("parameterTypes").spliterator(), false)
                 .map(JsonNode::asText).toList())
             .toList();
-        var signature = Arrays.stream(cloudConfig.getRecordComponents())
+        var signature = Arrays.stream(remoteConfig.getRecordComponents())
             .map(component -> component.getType().getName()).toList();
         assertTrue(constructors.contains(signature),
-            () -> "Native metadata must register canonical constructor of CloudTargetConfiguration: " + signature);
-        assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
-            .anyMatch(field -> "artifacts".equals(field.path("name").asString())),
-            "Native metadata must register DeployCommand.artifacts");
+            () -> "Native metadata must register canonical constructor of RemoteHttpTargetConfiguration: " + signature);
+        for (String field : List.of(
+            "artifacts", "worker", "releaseVersion", "artifactId", "entryId", "entryClass", "contract", "writeRelease"
+        )) {
+            assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
+                .anyMatch(entry -> field.equals(entry.path("name").asString())),
+                "Native metadata must register DeployCommand." + field);
+        }
     }
 
     private static JsonNode metadata() throws Exception {

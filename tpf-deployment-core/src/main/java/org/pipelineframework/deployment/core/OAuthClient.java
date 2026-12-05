@@ -10,7 +10,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/** Public OAuth client. No Cloud domain policy, management key or embedded secret. */
+/** Public OAuth client. No remote domain policy, management key or embedded secret. */
 public final class OAuthClient {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final URI issuer;

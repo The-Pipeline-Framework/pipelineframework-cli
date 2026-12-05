@@ -1,7 +1,11 @@
 openapi: 3.1.0
 info:
-  title: TPF Cloud Deployment API
+  title: TPF Remote Deployment Protocol
   version: 1.0.0
+  description: >
+    Open HTTP protocol for remote TPF deployment control planes. Any self-hosted
+    control plane, third-party hosting provider, or managed service implementing
+    this specification can serve as a `remote-http` target for the `tpf` CLI.
 paths:
   /api/v1/organizations/{organization}/applications/{application}/environments/{environment}/artifacts/presign:
     post:
@@ -64,7 +68,7 @@ paths:
   /api/v1/organizations/{organization}/applications/{application}/environments/{environment}/deployments:
     post:
       operationId: registerDeployment
-      summary: Register an immutable TPF Release and create a customer-managed or TPF-hosted Deployment
+      summary: Register an immutable TPF Release and create a self-managed or managed remote Deployment
       security:
         - bearerAuth: []
       parameters:
@@ -72,7 +76,7 @@ paths:
         - {name: application, in: path, required: true, schema: {type: string}}
         - {name: environment, in: path, required: true, schema: {type: string}}
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
-        - {name: X-TPF-Deployment-Mode, in: header, required: true, schema: {type: string, enum: [CUSTOMER_MANAGED, TPF_HOSTED]}}
+        - {name: X-TPF-Deployment-Mode, in: header, required: true, schema: {type: string, enum: [SELF_MANAGED, MANAGED]}}
       requestBody:
         required: true
         content:
@@ -80,12 +84,12 @@ paths:
             schema: {type: object}
       responses:
         '200':
-          description: Hosted Deployment activated immediately
+          description: Managed Deployment activated immediately
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RegionalDeploymentProgress'}
+              schema: {$ref: '#/components/schemas/RemoteDeploymentProgress'}
         '201':
-          description: Release and customer-managed Deployment registered
+          description: Release and self-managed Deployment registered
           content:
             application/json:
               schema:
@@ -96,10 +100,10 @@ paths:
                   deploymentId: {type: string}
                   status: {type: string, const: REGISTERED}
         '202':
-          description: Regional hosted Deployment accepted and awaiting worker attachment or routing
+          description: Managed Deployment accepted and awaiting worker attachment or routing
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RegionalDeploymentProgress'}
+              schema: {$ref: '#/components/schemas/RemoteDeploymentProgress'}
         '401': {description: Authentication failed}
         '403': {description: Authorisation failed}
         '409': {description: Immutable Release identity conflicts with different content}
@@ -119,13 +123,13 @@ paths:
           description: Current deployment progress
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RegionalDeploymentProgress'}
+              schema: {$ref: '#/components/schemas/RemoteDeploymentProgress'}
         '401': {description: Authentication failed}
         '403': {description: Authorisation failed}
   /api/v1/organizations/{organization}/applications/{application}/environments/{environment}/deployments/{deploymentId}/resume:
     post:
-      operationId: resumeHostedDeployment
-      summary: Advance a Regional Hosted Deployment through worker attachment and routing to ACTIVATED
+      operationId: resumeManagedDeployment
+      summary: Advance a Managed Deployment through worker attachment and routing to ACTIVATED
       security:
         - bearerAuth: []
       parameters:
@@ -135,15 +139,15 @@ paths:
         - {name: deploymentId, in: path, required: true, schema: {type: string}}
       responses:
         '200':
-          description: Hosted Deployment activated
+          description: Managed Deployment activated
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RegionalDeploymentProgress'}
+              schema: {$ref: '#/components/schemas/RemoteDeploymentProgress'}
         '202':
-          description: Hosted Deployment still waiting for worker attachment or routing
+          description: Managed Deployment still waiting for worker attachment or routing
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RegionalDeploymentProgress'}
+              schema: {$ref: '#/components/schemas/RemoteDeploymentProgress'}
         '401': {description: Authentication failed}
         '403': {description: Authorisation failed}
         '409': {description: Deployment progression conflict}
@@ -157,13 +161,16 @@ components:
         reason: {type: string}
         stackStatus: {type: string}
         updatedAt: {type: string}
-    RegionalDeploymentProgress:
+    RemoteDeploymentProgress:
       type: object
       required: [deploymentId, status]
       properties:
         deploymentId: {type: string}
         status: {type: string, enum: [REGISTERED, PENDING_ATTACHMENT, WAITING_FOR_WORKER, WAITING_FOR_ROUTING, ACTIVATED]}
         activationId: {type: string}
+        applicationId: {type: string}
+        executionApiPath: {type: string}
+        consoleExecutionPath: {type: string}
         failure: {$ref: '#/components/schemas/WorkerFailure'}
   securitySchemes:
     bearerAuth:
