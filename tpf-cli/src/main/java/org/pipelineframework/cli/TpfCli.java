@@ -43,7 +43,17 @@ public final class TpfCli implements Runnable {
         spec.commandLine().usage(spec.commandLine().getOut());
     }
 
+    static final String JBOSS_LOG_MANAGER = "org.jboss.logmanager.LogManager";
+
+    static void configureLogManager() {
+        String configured = System.getProperty("java.util.logging.manager");
+        if (configured == null || configured.isBlank()) {
+            System.setProperty("java.util.logging.manager", JBOSS_LOG_MANAGER);
+        }
+    }
+
     public static void main(String[] args) {
+        configureLogManager();
         io.quarkus.runtime.ssl.SslContextConfiguration.setSslNativeEnabled(true);
         int exitCode = new CommandLine(new TpfCli()).execute(args);
         System.exit(exitCode);

@@ -14,4 +14,4 @@ COPY tpf-cli/target/*-all.jar /opt/tpf/tpf.jar
 ENV HOME=/home/tpf DOCKER_CONFIG=/home/tpf/.docker
 WORKDIR /work
 USER 10001:10001
-ENTRYPOINT ["java", "-Duser.home=/home/tpf", "-jar", "/opt/tpf/tpf.jar"]
+ENTRYPOINT ["java", "-Duser.home=/home/tpf", "-Djava.util.logging.manager=org.jboss.logmanager.LogManager", "-jar", "/opt/tpf/tpf.jar"]
