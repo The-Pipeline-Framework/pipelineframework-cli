@@ -20,9 +20,17 @@ assert plugin.findtext("m:configuration/m:checksums", namespaces=NS) == "require
 assert pom.findtext("m:properties/m:tpf.cli.attachDistribution", namespaces=NS) == "true"
 assert profiles[0].findtext("m:properties/m:tpf.cli.attachDistribution", namespaces=NS) == "false"
 cli = ET.parse(ROOT / "tpf-cli/pom.xml").getroot()
+shade = next(plugin for plugin in cli.findall("m:build/m:plugins/m:plugin", NS)
+             if plugin.findtext("m:artifactId", namespaces=NS) == "maven-shade-plugin")
+assert shade.findtext("m:executions/m:execution/m:configuration/m:shadedArtifactAttached", namespaces=NS) == "${tpf.cli.attachDistribution}"
+assert shade.findtext("m:executions/m:execution/m:configuration/m:outputFile", namespaces=NS) == "${project.build.directory}/${project.build.finalName}-all.jar"
 assembly = next(plugin for plugin in cli.findall("m:build/m:plugins/m:plugin", NS)
                 if plugin.findtext("m:artifactId", namespaces=NS) == "maven-assembly-plugin")
 assert assembly.findtext("m:executions/m:execution/m:configuration/m:attach", namespaces=NS) == "${tpf.cli.attachDistribution}"
+javadoc = next(plugin for plugin in profiles[0].findall("m:build/m:plugins/m:plugin", NS)
+               if plugin.findtext("m:artifactId", namespaces=NS) == "maven-javadoc-plugin")
+javadoc_opts = [opt.text for opt in javadoc.findall("m:configuration/m:additionalOptions/m:additionalOption", NS)]
+assert "--no-fonts" in javadoc_opts, "Central javadoc must disable embedded web fonts"
 expected = {"tpf-deployment-api", "tpf-deployment-core",
             "tpf-deployment-target-local", "tpf-deployment-target-remote", "tpf-cli"}
 modules = {module.text for module in pom.findall("m:modules/m:module", NS)}
