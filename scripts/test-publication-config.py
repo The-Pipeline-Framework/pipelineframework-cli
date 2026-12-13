@@ -45,7 +45,7 @@ assert "-Dmaven.repo.local=" in snapshot and "-DskipTests" not in snapshot
 for name in ("CENTRAL_USERNAME", "CENTRAL_PASSWORD", "GPG_PRIVATE_KEY", "GPG_PASSPHRASE"):
     assert "secrets." + name in snapshot
 release = (ROOT / ".github/workflows/publish-release.yml").read_text()
-assert "tags: ['v*']" in release and "refs/heads/main" not in release
+assert "tags: ['v*']" not in release and "refs/heads/main" not in release, "coordinated releases publish via the coordinator combined bundle; standalone publish is manual"
 assert "git merge-base --is-ancestor HEAD origin/main" in release
 assert 'test "${RELEASE_TAG#v}" = "$VERSION"' in release
 assert "workflow_dispatch:" in release and "ref: ${{ env.RELEASE_TAG }}" in release
