@@ -338,7 +338,9 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                 int status = resp.statusCode();
                 if (status == 404 && session.sessionId().isPresent()) {
                     synchronized (sessionLock) {
-                        sessionState = Optional.empty();
+                        if (sessionState.equals(Optional.of(session))) {
+                            sessionState = Optional.empty();
+                        }
                     }
                     if (attempt == 0) {
                         continue;
@@ -417,32 +419,55 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
             .firstValue(SESSION_ID_HEADER)
             .map(String::trim)
             .filter(v -> !v.isEmpty());
+        java.util.concurrent.ScheduledExecutorService deadlineScheduler =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread t = new Thread(runnable, "tpf-mcp-body-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+        java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
         try (InputStream rawStream = response.body()) {
-            if (status != 200 || expectedRequestId.isEmpty()) {
-                return new RpcHttpResponse(status, returnedSessionId, Optional.empty());
-            }
-            String contentType = response.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
-            JsonNode rpcNode;
-            if (contentType.startsWith("text/event-stream")) {
-                rpcNode = decodeSseStream(rawStream, conn.maxResponseBytes(), expectedRequestId.orElseThrow());
-            } else {
-                byte[] bytes = readBoundedBytes(rawStream, conn.maxResponseBytes());
-                rpcNode = JSON.readTree(bytes);
-                if (rpcNode == null || !rpcNode.isObject()) {
-                    throw new IOException("Expected JSON-RPC object response from MCP server");
+            java.util.concurrent.ScheduledFuture<?> timeoutGuard = deadlineScheduler.schedule(() -> {
+                timedOut.set(true);
+                try {
+                    rawStream.close();
+                } catch (IOException ignored) {
                 }
-                if (!expectedRequestId.orElseThrow().equals(rpcNode.path("id").asString(""))) {
-                    throw new IOException("MCP JSON-RPC response id did not match expected request id "
-                        + expectedRequestId.orElseThrow());
+            }, REQUEST_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+            try {
+                if (status != 200 || expectedRequestId.isEmpty()) {
+                    return new RpcHttpResponse(status, returnedSessionId, Optional.empty());
                 }
+                String contentType = response.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
+                JsonNode rpcNode;
+                if (contentType.startsWith("text/event-stream")) {
+                    rpcNode = decodeSseStream(rawStream, conn.maxResponseBytes(), expectedRequestId.orElseThrow());
+                } else {
+                    byte[] bytes = readBoundedBytes(rawStream, conn.maxResponseBytes());
+                    rpcNode = JSON.readTree(bytes);
+                    if (rpcNode == null || !rpcNode.isObject()) {
+                        throw new IOException("Expected JSON-RPC object response from MCP server");
+                    }
+                    if (!expectedRequestId.orElseThrow().equals(rpcNode.path("id").asString(""))) {
+                        throw new IOException("MCP JSON-RPC response id did not match expected request id "
+                            + expectedRequestId.orElseThrow());
+                    }
+                }
+                return new RpcHttpResponse(status, returnedSessionId, Optional.of(rpcNode));
+            } finally {
+                timeoutGuard.cancel(false);
             }
-            return new RpcHttpResponse(status, returnedSessionId, Optional.of(rpcNode));
         } catch (IOException failure) {
+            if (timedOut.get()) {
+                throw new IOException("Timed out reading MCP response body after " + REQUEST_TIMEOUT.toSeconds() + "s", failure);
+            }
             ResponseTooLargeException tooLarge = findCause(failure, ResponseTooLargeException.class);
             if (tooLarge != null) {
                 throw tooLarge;
             }
             throw failure;
+        } finally {
+            deadlineScheduler.shutdownNow();
         }
     }
 

@@ -127,11 +127,11 @@ public final class UserCredentialDirectory {
         try {
             long ttl = tokens.path("expires_in").asLong(0);
             if (ttl <= 0 || !"Bearer".equalsIgnoreCase(tokens.path("token_type").asString())) throw new OAuthClient.OAuthFailure("invalid_response");
-            String refreshToken = tokens.path("refresh_token").asString("").trim();
-            if (refreshToken.isEmpty()) {
-                refreshToken = fallbackRefreshToken.filter(v -> !v.isBlank())
-                    .orElseThrow(() -> new OAuthClient.OAuthFailure("invalid_response"));
-            }
+            String rawRefresh = tokens.path("refresh_token").asString("");
+            String refreshToken = rawRefresh.isBlank()
+                ? fallbackRefreshToken.filter(v -> !v.isBlank())
+                    .orElseThrow(() -> new OAuthClient.OAuthFailure("invalid_response"))
+                : rawRefresh;
             var value = JSON.createObjectNode();
             value.put("issuer", issuer.toString()); value.put("clientId", clientId);
             value.put("accessToken", OAuthClient.text(tokens, "access_token"));

@@ -1049,7 +1049,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                             && Boolean.parseBoolean(String.valueOf(cfg.getOrDefault("reconciliationSupported", false)));
                         boolean hasIdempotency = isHttp
                             ? hasHttpIdempotencyHeader(cfg, sel.operation())
-                            : !isGraphQl || hasGraphQlIdempotencyHeader(cfg, sel.operation());
+                            : isMcp
+                                ? hasMcpProviderIdempotency(cfg, sel.operation())
+                                : !isGraphQl || hasGraphQlIdempotencyHeader(cfg, sel.operation());
                         CommandDescriptor desc = CommandDescriptor.nativeCommand(
                             stepId,
                             new NativeCommandSelector(
@@ -1765,11 +1767,23 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 throw new IllegalArgumentException("Invalid mcp.client inputSchema for operation " + operationId, e);
             }
         }
-        boolean providerIdempotencySupported = Boolean.TRUE.equals(opCfg.get("providerIdempotencySupported"))
-            || "true".equalsIgnoreCase(String.valueOf(opCfg.get("providerIdempotencySupported")));
+        boolean providerIdempotencySupported = hasMcpProviderIdempotency(bindingCfg, operationId);
         return new DevMcpConnector.OperationSpec(
             operationId, kind, majorVersion, toolName, inputType, outputType, inputSchema,
             providerIdempotencySupported);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasMcpProviderIdempotency(Map<String, Object> bindingCfg, String operationId) {
+        if (bindingCfg == null) {
+            return false;
+        }
+        Map<String, Object> opCfg = bindingCfg.get("operations") instanceof Map<?, ?> opsMap
+            && opsMap.get(operationId) instanceof Map<?, ?> found
+            ? (Map<String, Object>) found
+            : Map.of();
+        Object raw = opCfg.get("providerIdempotencySupported");
+        return Boolean.TRUE.equals(raw) || "true".equalsIgnoreCase(String.valueOf(raw));
     }
 
     private static ObjectBindingSpec parseObjectBindingSpec(String bindingName, Map<String, Object> cfg) {
@@ -1826,7 +1840,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             return true;
         }
         String origin = ex.getRequestHeaders().getFirst("Origin");
-        if (origin != null && !origin.isBlank() && !isAllowedLoopbackOrigin(origin)) {
+        if (origin != null && !origin.isBlank() && !isAllowedLoopbackOrigin(origin, ex.getLocalAddress().getPort())) {
             respond(ex, 403, Map.of("error", "forbidden_origin", "message", "Untrusted browser Origin header"));
             return true;
         }
@@ -1862,7 +1876,7 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         }
     }
 
-    private boolean isAllowedLoopbackOrigin(String origin) {
+    private boolean isAllowedLoopbackOrigin(String origin, int listenerPort) {
         try {
             URI parsed = URI.create(origin.trim());
             if (!"http".equalsIgnoreCase(parsed.getScheme())) {
@@ -1871,8 +1885,8 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             if (!isLoopbackHostName(parsed.getHost())) {
                 return false;
             }
-            int boundPort = httpServer == null ? -1 : httpServer.getAddress().getPort();
-            return boundPort > 0 && parsed.getPort() == boundPort;
+            int originPort = parsed.getPort() == -1 ? 80 : parsed.getPort();
+            return listenerPort > 0 && originPort == listenerPort;
         } catch (IllegalArgumentException invalid) {
             return false;
         }
@@ -2036,11 +2050,17 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         if (provider == null) {
             return 0L;
         }
-        return switch (provider.trim().toLowerCase(Locale.ROOT)) {
-            case "llm.query" -> 60_000L;
-            case "embedding.query", "mcp.client", "graphql.query", "google.gmail" -> 30_000L;
-            default -> 0L;
-        };
+        if (isLlmQueryProvider(provider)) {
+            return 60_000L;
+        }
+        if ("mcp.client".equalsIgnoreCase(provider.trim())) {
+            // Budget covers tool call + 404 session re-initialize + initialized notification + retry.
+            return 60_000L;
+        }
+        if (isEmbeddingQueryProvider(provider) || isGraphQlProvider(provider) || isGmailQueryProvider(provider)) {
+            return 30_000L;
+        }
+        return 0L;
     }
 
     private static Optional<Integer> parsePositiveInt(Object raw) {
