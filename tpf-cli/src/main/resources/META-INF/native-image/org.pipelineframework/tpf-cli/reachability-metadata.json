@@ -1,0 +1,2610 @@
+{
+  "reflection": [
+    {
+      "type": "[Lorg.pipelineframework.command.CommandEffectRecordCodec$PersistedAttemptSnapshotV3;"
+    },
+    {
+      "type": "[Lorg.pipelineframework.connector.CommandReference;"
+    },
+    {
+      "type": "[Lorg.pipelineframework.connector.ConnectionRef;"
+    },
+    {
+      "type": "tools.jackson.databind.deser.Deserializers[]"
+    },
+    {
+      "type": "tools.jackson.databind.ser.Serializers[]"
+    },
+    {
+      "type": "com.sun.crypto.provider.AESCipher$General",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.ARCFOURCipher",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.ChaCha20Cipher$ChaCha20Poly1305",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.DESCipher",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.DESedeCipher",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.DHParameters",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.GaloisCounterMode$AESGCM",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.TlsMasterSecretGenerator",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.org.apache.xerces.internal.jaxp.DocumentBuilderFactoryImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "groovy.lang.Closure"
+    },
+    {
+      "type": "io.smallrye.config._private.ConfigLogging_$logger",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.jboss.logging.Logger"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.config._private.ConfigMessages_$bundle",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.converters.uni.UniToMultiPublisher$UniToMultiSubscription",
+      "fields": [
+        {
+          "name": "state"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.helpers.UniCallbackSubscriber",
+      "fields": [
+        {
+          "name": "subscription"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.operators.multi.MultiConcatMapOp$MainSubscriber",
+      "fields": [
+        {
+          "name": "demand"
+        },
+        {
+          "name": "state"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.operators.multi.MultiOperatorProcessor",
+      "fields": [
+        {
+          "name": "cancellationRequested"
+        },
+        {
+          "name": "upstream"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.operators.multi.processors.UnicastProcessor",
+      "fields": [
+        {
+          "name": "downstream"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.operators.uni.UniOperatorProcessor",
+      "fields": [
+        {
+          "name": "upstream"
+        }
+      ]
+    },
+    {
+      "type": "io.smallrye.mutiny.operators.uni.builders.UniCreateFromPublisher$PublisherSubscriber",
+      "fields": [
+        {
+          "name": "subscription"
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Boolean",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "getBoolean",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Class",
+      "methods": [
+        {
+          "name": "getRecordComponents",
+          "parameterTypes": []
+        },
+        {
+          "name": "isRecord",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Enum",
+      "serializable": true
+    },
+    {
+      "type": "java.lang.Object"
+    },
+    {
+      "type": "java.lang.Record"
+    },
+    {
+      "type": "java.lang.String",
+      "serializable": true
+    },
+    {
+      "type": "java.lang.reflect.RecordComponent",
+      "methods": [
+        {
+          "name": "getName",
+          "parameterTypes": []
+        },
+        {
+          "name": "getType",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.nio.file.Path"
+    },
+    {
+      "type": "java.nio.file.Paths",
+      "methods": [
+        {
+          "name": "get",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String[]"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.security.AlgorithmParametersSpi"
+    },
+    {
+      "type": "java.security.KeyStoreSpi"
+    },
+    {
+      "type": "java.sql.Connection"
+    },
+    {
+      "type": "java.sql.Date"
+    },
+    {
+      "type": "java.sql.Driver"
+    },
+    {
+      "type": "java.sql.DriverManager"
+    },
+    {
+      "type": "java.sql.Time"
+    },
+    {
+      "type": "java.sql.Timestamp"
+    },
+    {
+      "type": "java.time.Duration"
+    },
+    {
+      "type": "java.time.Instant"
+    },
+    {
+      "type": "java.time.LocalDate"
+    },
+    {
+      "type": "java.time.LocalDateTime"
+    },
+    {
+      "type": "java.time.LocalTime"
+    },
+    {
+      "type": "java.time.MonthDay"
+    },
+    {
+      "type": "java.time.OffsetDateTime"
+    },
+    {
+      "type": "java.time.OffsetTime"
+    },
+    {
+      "type": "java.time.Period"
+    },
+    {
+      "type": "java.time.Year"
+    },
+    {
+      "type": "java.time.YearMonth"
+    },
+    {
+      "type": "java.time.ZoneId"
+    },
+    {
+      "type": "java.time.ZoneOffset"
+    },
+    {
+      "type": "java.time.ZonedDateTime"
+    },
+    {
+      "type": "java.util.HashMap",
+      "serializable": true
+    },
+    {
+      "type": "org.apache.http.auth.ChallengeState",
+      "serializable": true
+    },
+    {
+      "type": "org.apache.http.impl.auth.BasicScheme",
+      "serializable": true
+    },
+    {
+      "type": "org.apache.http.impl.auth.RFC2617Scheme",
+      "serializable": true
+    },
+    {
+      "type": "org.apache.maven.repository.internal.DefaultArtifactDescriptorReader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.maven.repository.internal.DefaultModelCacheFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.maven.repository.internal.DefaultVersionRangeResolver",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.maven.repository.internal.DefaultVersionResolver",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.maven.repository.internal.SnapshotMetadataGeneratorFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.maven.repository.internal.VersionsMetadataGeneratorFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.connector.basic.BasicRepositoryConnectorFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultArtifactResolver",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultChecksumPolicyProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultDeployer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultFileProcessor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultInstaller",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultLocalPathComposer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultLocalRepositoryProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultMetadataResolver",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultOfflineController",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRemoteRepositoryManager",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRepositoryConnectorProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRepositoryEventDispatcher",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRepositoryLayoutProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRepositorySystem",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultRepositorySystemLifecycle",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultTrackingFileManager",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultTransporterProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultUpdateCheckManager",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.DefaultUpdatePolicyAnalyzer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.EnhancedLocalRepositoryManagerFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.Maven2RepositoryLayoutFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.SimpleLocalRepositoryManagerFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.collect.DefaultDependencyCollector",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.filter.DefaultRemoteRepositoryFilterManager",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.synccontext.DefaultSyncContextFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.internal.impl.synccontext.named.NamedLockFactoryAdapterFactoryImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.transport.file.FileTransporterFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.eclipse.aether.transport.http.HttpTransporterFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.jboss.logmanager.CopyOnWriteMap",
+      "fields": [
+        {
+          "name": "map"
+        }
+      ]
+    },
+    {
+      "type": "org.jboss.logmanager.ExtHandler",
+      "fields": [
+        {
+          "name": "handlers"
+        }
+      ]
+    },
+    {
+      "type": "org.jboss.logmanager.ExtLogRecord",
+      "methods": [
+        {
+          "name": "setMarker",
+          "parameterTypes": [
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.jboss.logmanager.LogManager"
+    },
+    {
+      "type": "org.jboss.logmanager.LoggerNode",
+      "fields": [
+        {
+          "name": "handlers"
+        }
+      ]
+    },
+    {
+      "type": "org.jctools.queues.atomic.unpadded.BaseSpscLinkedAtomicUnpaddedArrayQueueConsumerField",
+      "fields": [
+        {
+          "name": "consumerIndex"
+        }
+      ]
+    },
+    {
+      "type": "org.jctools.queues.atomic.unpadded.BaseSpscLinkedAtomicUnpaddedArrayQueueProducerFields",
+      "fields": [
+        {
+          "name": "producerIndex"
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.TpfLocalDevRuntime$DurableCanonicalAwaitStep"
+    },
+    {
+      "type": "org.pipelineframework.TpfLocalDevRuntime$LocalConnectorCommandStep"
+    },
+    {
+      "type": "org.pipelineframework.TpfLocalDevRuntime$LocalConnectorQueryStep"
+    },
+    {
+      "type": "org.pipelineframework.cli.ArtifactCommand",
+      "fields": [
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.ArtifactUploadCommand",
+      "fields": [
+        {
+          "name": "artifactId"
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "environment"
+        },
+        {
+          "name": "file"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.AuthCommand",
+      "fields": [
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.AuthCommand$Credentials",
+      "fields": [
+        {
+          "name": "directory"
+        },
+        {
+          "name": "profile"
+        },
+        {
+          "name": "spec"
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.AuthCommand$Login",
+      "fields": [
+        {
+          "name": "clientId"
+        },
+        {
+          "name": "issuer"
+        },
+        {
+          "name": "verificationHosts"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.AuthCommand$Logout",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.AuthCommand$Status",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.DeployCommand",
+      "fields": [
+        {
+          "name": "artifactId"
+        },
+        {
+          "name": "artifacts"
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "contract"
+        },
+        {
+          "name": "entryClass"
+        },
+        {
+          "name": "entryId"
+        },
+        {
+          "name": "environment"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "release"
+        },
+        {
+          "name": "releaseVersion"
+        },
+        {
+          "name": "spec"
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "writeRelease"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.DevCommand",
+      "fields": [
+        {
+          "name": "pipeline"
+        },
+        {
+          "name": "functionHost"
+        },
+        {
+          "name": "connectorHost"
+        },
+        {
+          "name": "secret"
+        },
+        {
+          "name": "dataDir"
+        },
+        {
+          "name": "port"
+        },
+        {
+          "name": "maxRetries"
+        },
+        {
+          "name": "connectorSecrets"
+        },
+        {
+          "name": "allowLoopbackHttp"
+        },
+        {
+          "name": "replayDir"
+        },
+        {
+          "name": "timeout"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.GenerateCommand",
+      "fields": [
+        {
+          "name": "pipeline"
+        },
+        {
+          "name": "lang"
+        },
+        {
+          "name": "out"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.ReleaseCommand",
+      "fields": [
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.ReleasePrepareCommand",
+      "fields": [
+        {
+          "name": "contract"
+        },
+        {
+          "name": "version"
+        },
+        {
+          "name": "ingress"
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.ReleaseVerifyCommand",
+      "fields": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "release"
+        },
+        {
+          "name": "resolverProfile"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.TpfCli",
+      "fields": [
+        {
+          "name": "spec"
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.TpfCli$ManifestVersionProvider",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.command.CommandAttemptPurpose",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.command.CommandEffectRecordCodec$PersistedAttemptSnapshotV3",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "int",
+            "java.lang.String",
+            "org.pipelineframework.command.CommandAttemptPurpose",
+            "org.pipelineframework.command.CommandEffectStatus",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "long",
+            "long",
+            "java.util.Optional",
+            "java.util.Optional"
+          ]
+        },
+        {
+          "name": "attemptId",
+          "parameterTypes": []
+        },
+        {
+          "name": "attemptNumber",
+          "parameterTypes": []
+        },
+        {
+          "name": "createdAtEpochMs",
+          "parameterTypes": []
+        },
+        {
+          "name": "errorClass",
+          "parameterTypes": []
+        },
+        {
+          "name": "errorMessage",
+          "parameterTypes": []
+        },
+        {
+          "name": "executionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "occurrenceId",
+          "parameterTypes": []
+        },
+        {
+          "name": "outcome",
+          "parameterTypes": []
+        },
+        {
+          "name": "output",
+          "parameterTypes": []
+        },
+        {
+          "name": "purpose",
+          "parameterTypes": []
+        },
+        {
+          "name": "reason",
+          "parameterTypes": []
+        },
+        {
+          "name": "reconciliationReceipt",
+          "parameterTypes": []
+        },
+        {
+          "name": "recoveryBinding",
+          "parameterTypes": []
+        },
+        {
+          "name": "status",
+          "parameterTypes": []
+        },
+        {
+          "name": "updatedAtEpochMs",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.command.CommandEffectRecordCodec$PersistedSnapshotV3",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "org.pipelineframework.command.CommandEffectStatus",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.List",
+            "long",
+            "long",
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "attempts",
+          "parameterTypes": []
+        },
+        {
+          "name": "command",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandId",
+          "parameterTypes": []
+        },
+        {
+          "name": "createdAtEpochMs",
+          "parameterTypes": []
+        },
+        {
+          "name": "errorClass",
+          "parameterTypes": []
+        },
+        {
+          "name": "errorMessage",
+          "parameterTypes": []
+        },
+        {
+          "name": "executionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "input",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputDeclaredType",
+          "parameterTypes": []
+        },
+        {
+          "name": "outcome",
+          "parameterTypes": []
+        },
+        {
+          "name": "output",
+          "parameterTypes": []
+        },
+        {
+          "name": "outputDeclaredType",
+          "parameterTypes": []
+        },
+        {
+          "name": "schemaVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "status",
+          "parameterTypes": []
+        },
+        {
+          "name": "stepId",
+          "parameterTypes": []
+        },
+        {
+          "name": "tenantId",
+          "parameterTypes": []
+        },
+        {
+          "name": "updatedAtEpochMs",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.command.CommandEffectRecordCodec$TypedValueSnapshot",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "tools.jackson.databind.JsonNode"
+          ]
+        },
+        {
+          "name": "encoding",
+          "parameterTypes": []
+        },
+        {
+          "name": "runtimeType",
+          "parameterTypes": []
+        },
+        {
+          "name": "value",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.command.CommandEffectStatus",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.command.CommandOutcomeSnapshot",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectorOperationIdentity",
+            "int",
+            "org.pipelineframework.connector.ConnectorConfigurationSnapshot",
+            "org.pipelineframework.command.CommandEffectStatus",
+            "java.lang.String",
+            "java.util.Set",
+            "org.pipelineframework.connector.CommandMachineConfirmation",
+            "boolean",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "configuration",
+          "parameterTypes": []
+        },
+        {
+          "name": "flags",
+          "parameterTypes": []
+        },
+        {
+          "name": "machineConfirmation",
+          "parameterTypes": []
+        },
+        {
+          "name": "operationIdentity",
+          "parameterTypes": []
+        },
+        {
+          "name": "outcomeCode",
+          "parameterTypes": []
+        },
+        {
+          "name": "outcomeStatus",
+          "parameterTypes": []
+        },
+        {
+          "name": "providerMajorVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "references",
+          "parameterTypes": []
+        },
+        {
+          "name": "userConfirmed",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.command.CommandReconciliationReceipt",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "outputDigest",
+          "parameterTypes": []
+        },
+        {
+          "name": "reference",
+          "parameterTypes": []
+        },
+        {
+          "name": "settledAtEpochMs",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.config.pipeline.PipelineJson$ConnectorProviderIdMixin",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.config.pipeline.PipelineJson$EmptyPlacementFilter",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.config.pipeline.PipelineJson$PipelineContractDescriptorMixin",
+      "methods": [
+        {
+          "name": "placement",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.config.pipeline.PipelineJson$PipelineReleaseDescriptorMixin",
+      "methods": [
+        {
+          "name": "deployment",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.CommandMachineConfirmation",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.connector.CommandRecoveryBinding",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "org.pipelineframework.connector.ConnectorOperationIdentity",
+            "int",
+            "org.pipelineframework.connector.ConnectorBindingName",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "org.pipelineframework.connector.ConnectorConfigurationSnapshot",
+            "org.pipelineframework.connector.CommandRecoveryTarget"
+          ]
+        },
+        {
+          "name": "attemptId",
+          "parameterTypes": []
+        },
+        {
+          "name": "binding",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandId",
+          "parameterTypes": []
+        },
+        {
+          "name": "contractVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "executionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputDigest",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputType",
+          "parameterTypes": []
+        },
+        {
+          "name": "occurrenceId",
+          "parameterTypes": []
+        },
+        {
+          "name": "operationConfiguration",
+          "parameterTypes": []
+        },
+        {
+          "name": "operationIdentity",
+          "parameterTypes": []
+        },
+        {
+          "name": "outputType",
+          "parameterTypes": []
+        },
+        {
+          "name": "pipelineId",
+          "parameterTypes": []
+        },
+        {
+          "name": "providerMajorVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "releaseVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "stepId",
+          "parameterTypes": []
+        },
+        {
+          "name": "target",
+          "parameterTypes": []
+        },
+        {
+          "name": "tenantId",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.CommandRecoveryTarget",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "org.pipelineframework.connector.ConnectorConfigurationSnapshot"
+          ]
+        },
+        {
+          "name": "configuration",
+          "parameterTypes": []
+        },
+        {
+          "name": "identity",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.CommandReference",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "org.pipelineframework.connector.CommandReferencePurpose"
+          ]
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "purpose",
+          "parameterTypes": []
+        },
+        {
+          "name": "value",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.CommandReferencePurpose",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectionRef",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectorBindingName",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "value",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectorConfigurationSnapshot",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "int",
+            "java.lang.String",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "connectionReferences",
+          "parameterTypes": []
+        },
+        {
+          "name": "digest",
+          "parameterTypes": []
+        },
+        {
+          "name": "schemaId",
+          "parameterTypes": []
+        },
+        {
+          "name": "schemaVersion",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectorOperationIdentity",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectorProviderId",
+            "java.lang.String",
+            "org.pipelineframework.connector.ConnectorOperationKind",
+            "int"
+          ]
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "majorVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "operationId",
+          "parameterTypes": []
+        },
+        {
+          "name": "providerId",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectorOperationKind",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "value",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.ConnectorProviderId",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "value",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.http.HttpOperationConfiguration",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.http.HttpProviderConfiguration",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.mcp.DevMcpConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.mcp.DevMcpConnector$OperationConfig",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.llm.DevLlmQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.embedding.DevEmbeddingQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.graphql.DevGraphQlConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.graphql.DevGraphQlConnector$OperationConfig",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.gmail.DevGmailQueryConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.connector.ConnectionRef"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.objectingest.DevObjectIngestConnector$Config",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "long"
+          ]
+        },
+        {
+          "name": "root",
+          "parameterTypes": []
+        },
+        {
+          "name": "maxBytes",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.objectingest.DevObjectIngestConnector$OperationConfig",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.polyglot.PolyglotConnectorProvider$OperationConfig",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.Optional"
+          ]
+        },
+        {
+          "name": "scope",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.connector.polyglot.PolyglotConnectorProvider$ProviderConfig",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional"
+          ]
+        },
+        {
+          "name": "connection",
+          "parameterTypes": []
+        },
+        {
+          "name": "recoveryTargetIdentity",
+          "parameterTypes": []
+        },
+        {
+          "name": "timeoutMs",
+          "parameterTypes": []
+        },
+        {
+          "name": "reconciliationSupported",
+          "parameterTypes": []
+        },
+        {
+          "name": "receiptReferenceKind",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.context.PipelineContext",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.net.URI",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.Integer",
+            "java.lang.Integer"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.invocation.PipelineInvocationPath",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.invocation.PipelineInvocationPath$Frame",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.CanonicalFunctionHostManyToOneStep"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.CanonicalFunctionHostOneToManyStep"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.CanonicalFunctionHostStep"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.ExecutionInputShape",
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.ExecutionInputSnapshot",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "invocationPath",
+          "parameterTypes": []
+        },
+        {
+          "name": "payload",
+          "parameterTypes": []
+        },
+        {
+          "name": "pipelineContext",
+          "parameterTypes": []
+        },
+        {
+          "name": "shape",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.JsonTransitionPayloadCodec$EncodedExecutionInputSnapshot",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.pipelineframework.orchestrator.ExecutionInputShape",
+            "org.pipelineframework.orchestrator.SerializedTransitionPayload",
+            "java.util.List",
+            "java.util.Optional",
+            "java.util.Optional"
+          ]
+        },
+        {
+          "name": "invocationPath",
+          "parameterTypes": []
+        },
+        {
+          "name": "items",
+          "parameterTypes": []
+        },
+        {
+          "name": "payload",
+          "parameterTypes": []
+        },
+        {
+          "name": "pipelineContext",
+          "parameterTypes": []
+        },
+        {
+          "name": "shape",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.JsonTransitionPayloadCodec$EncodedList",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "items",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.PipelineBundleCapabilities",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "boolean",
+            "java.util.List"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.PipelineBundleStepDescriptor",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.util.Map"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.util.Map",
+            "java.util.Map",
+            "java.util.Map"
+          ]
+        },
+        {
+          "name": "inlineExpression",
+          "parameterTypes": []
+        },
+        {
+          "name": "parallel",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.SerializedTransitionPayload",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "payload",
+          "parameterTypes": []
+        },
+        {
+          "name": "payloadEncoding",
+          "parameterTypes": []
+        },
+        {
+          "name": "payloadTypeId",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.TransitionWorkerFailureException"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.TypedDurablePayload",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "int",
+            "byte[]"
+          ]
+        },
+        {
+          "name": "canonicalTypeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "catalogFingerprint",
+          "parameterTypes": []
+        },
+        {
+          "name": "encoding",
+          "parameterTypes": []
+        },
+        {
+          "name": "encodingVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "payload",
+          "parameterTypes": []
+        },
+        {
+          "name": "typeExpressionFingerprint",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuation"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuationKind"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDefinition"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionNode"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockCallableDescriptor"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockOperationDescriptor"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockRequirementDescriptor"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.ImportedPipelineDefinitionDescriptor"
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineContractDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.lang.String",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.PipelineBundleCapabilities",
+            "java.util.Map",
+            "java.lang.String",
+            "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor",
+            "java.util.List",
+            "java.util.List",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.lang.String",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.PipelineBundleCapabilities",
+            "java.util.Map",
+            "java.lang.String",
+            "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor",
+            "java.util.List",
+            "java.util.List",
+            "java.util.List",
+            "java.util.Map"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.lang.String",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.PipelineBundleCapabilities",
+            "java.util.Map",
+            "java.lang.String",
+            "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor",
+            "java.util.List",
+            "java.util.List",
+            "java.util.List",
+            "java.util.Map",
+            "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor",
+      "methods": [
+        {
+          "name": "schemaVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "invocations",
+          "parameterTypes": []
+        },
+        {
+          "name": "executionSegments",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.util.List",
+            "java.util.List"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor$ExecutionSegment",
+      "methods": [
+        {
+          "name": "segmentId",
+          "parameterTypes": []
+        },
+        {
+          "name": "startKind",
+          "parameterTypes": []
+        },
+        {
+          "name": "resumeAwaitBoundaryId",
+          "parameterTypes": []
+        },
+        {
+          "name": "module",
+          "parameterTypes": []
+        },
+        {
+          "name": "runtimeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "canCompleteRoot",
+          "parameterTypes": []
+        },
+        {
+          "name": "reachableDefinitions",
+          "parameterTypes": []
+        },
+        {
+          "name": "nextAwaitBoundaries",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.util.List",
+            "java.util.List"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor$InvocationPlacement",
+      "methods": [
+        {
+          "name": "callerDefinitionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "callsiteId",
+          "parameterTypes": []
+        },
+        {
+          "name": "targetDefinitionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "recursive",
+          "parameterTypes": []
+        },
+        {
+          "name": "locality",
+          "parameterTypes": []
+        },
+        {
+          "name": "module",
+          "parameterTypes": []
+        },
+        {
+          "name": "runtimeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseArtifactDescriptor",
+      "methods": [
+        {
+          "name": "artifactId",
+          "parameterTypes": []
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "uri",
+          "parameterTypes": []
+        },
+        {
+          "name": "digest",
+          "parameterTypes": []
+        },
+        {
+          "name": "stepIds",
+          "parameterTypes": []
+        },
+        {
+          "name": "capabilities",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "java.util.List"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment",
+      "methods": [
+        {
+          "name": "profile",
+          "parameterTypes": []
+        },
+        {
+          "name": "entries",
+          "parameterTypes": []
+        },
+        {
+          "name": "bindings",
+          "parameterTypes": []
+        },
+        {
+          "name": "check",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.List",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Check"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Binding",
+      "methods": [
+        {
+          "name": "bindingId",
+          "parameterTypes": []
+        },
+        {
+          "name": "capability",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Check",
+      "methods": [
+        {
+          "name": "entryId",
+          "parameterTypes": []
+        },
+        {
+          "name": "input",
+          "parameterTypes": []
+        },
+        {
+          "name": "expectedResult",
+          "parameterTypes": []
+        },
+        {
+          "name": "timeoutMillis",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.Map",
+            "java.util.Map",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Entry",
+      "methods": [
+        {
+          "name": "entryId",
+          "parameterTypes": []
+        },
+        {
+          "name": "artifactId",
+          "parameterTypes": []
+        },
+        {
+          "name": "runtimeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "packagePath",
+          "parameterTypes": []
+        },
+        {
+          "name": "entryClass",
+          "parameterTypes": []
+        },
+        {
+          "name": "trigger",
+          "parameterTypes": []
+        },
+        {
+          "name": "bindingIds",
+          "parameterTypes": []
+        },
+        {
+          "name": "entryPackagePath",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.orchestrator.release.PipelineReleaseDescriptor",
+      "methods": [
+        {
+          "name": "schemaVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "pipelineId",
+          "parameterTypes": []
+        },
+        {
+          "name": "contractVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "releaseVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "compiledTruthArtifactId",
+          "parameterTypes": []
+        },
+        {
+          "name": "artifacts",
+          "parameterTypes": []
+        },
+        {
+          "name": "deployment",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "picocli.CommandLine$AutoHelpMixin",
+      "fields": [
+        {
+          "name": "helpRequested"
+        },
+        {
+          "name": "versionRequested"
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineExecutionEvent",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayDocument",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayParameterEntry",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayParameterSection",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayRunParameters",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology$Step",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "org.pipelineframework.telemetry.PipelineReplayTopology$Transition",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "sun.text.resources.BreakIteratorInfo"
+    },
+    {
+      "type": "sun.text.resources.BreakIteratorResources"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData_en"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData_en_US"
+    }
+  ],
+  "resources": [
+    {
+      "glob": "META-INF/services/tools.jackson.databind.JacksonModule"
+    },
+    {
+      "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider"
+    },
+    {
+      "glob": "META-INF/services/java.net.spi.URLStreamHandlerProvider"
+    },
+    {
+      "glob": "META-INF/services/java.nio.channels.spi.SelectorProvider"
+    },
+    {
+      "glob": "META-INF/services/javax.xml.parsers.DocumentBuilderFactory"
+    },
+    {
+      "glob": "mozilla/public-suffix-list.txt"
+    },
+    {
+      "glob": "org/slf4j/impl/StaticLoggerBinder.class"
+    },
+    {
+      "glob": "tpf-build.properties"
+    },
+    {
+      "module": "java.base",
+      "glob": "jdk/internal/icu/impl/data/icudt76b/nfc.nrm"
+    },
+    {
+      "module": "java.base",
+      "glob": "sun/text/resources/LineBreakIteratorData"
+    }
+  ]
+}
