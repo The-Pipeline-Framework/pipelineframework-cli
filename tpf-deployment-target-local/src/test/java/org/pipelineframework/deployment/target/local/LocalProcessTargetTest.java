@@ -62,6 +62,16 @@ class LocalProcessTargetTest {
             var result = target.activate(plan, runtime);
             assertEquals(DeploymentStatus.ACTIVE, result.status());
             assertEquals(2, release.resolved().artifacts().size());
+
+            // Retrying deployment for the same release reuses live processes instead of spawning duplicates
+            LocalProcessTarget retryTarget = (LocalProcessTarget) new LocalProcessTargetProvider().create(
+                configuration, new DeploymentServices(CredentialResolver.NONE));
+            var retryPlan = retryTarget.plan(release, new DeploymentRequest("local", "key"));
+            var retryReg = retryTarget.register(retryPlan);
+            var retryPhys = retryTarget.materialize(retryPlan, retryReg);
+            var retryRuntime = retryTarget.verifyRuntime(retryPlan, retryPhys);
+            assertEquals(DeploymentStatus.ACTIVE, retryTarget.activate(retryPlan, retryRuntime).status());
+            assertEquals(0, startedProcesses(retryTarget).size());
         } catch (DeploymentException failure) {
             try (var paths = Files.walk(configuration.workspace())) {
                 for (Path log : paths.filter(path -> path.getFileName().toString().endsWith(".log")).toList()) {

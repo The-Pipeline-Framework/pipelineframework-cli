@@ -1822,6 +1822,48 @@
       "allDeclaredFields": true
     },
     {
+      "type": "org.pipelineframework.deployment.target.local.LocalProcessTargetConfiguration",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.nio.file.Path",
+            "java.lang.String",
+            "java.util.List"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.deployment.target.local.LocalProcessTargetConfiguration$Unit",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.List",
+            "java.util.Map",
+            "org.pipelineframework.deployment.target.local.LocalProcessTargetConfiguration$Readiness"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.deployment.target.local.LocalProcessTargetConfiguration$Readiness",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
       "type": "org.pipelineframework.deployment.target.remote.RemoteHttpTargetConfiguration",
       "methods": [
         {

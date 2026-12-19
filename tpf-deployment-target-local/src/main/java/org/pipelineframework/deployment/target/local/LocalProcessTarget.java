@@ -34,6 +34,7 @@ final class LocalProcessTarget implements DeploymentTarget {
     private final LocalProcessTargetConfiguration configuration;
     private final Map<String, ResolvedPipelineReleaseArtifact> selected = new HashMap<>();
     private final List<Process> processes = new ArrayList<>();
+    private final List<ProcessHandle> activeHandles = new ArrayList<>();
     private Path deploymentDirectory;
 
     LocalProcessTarget(LocalProcessTargetConfiguration configuration) {
@@ -68,6 +69,19 @@ final class LocalProcessTarget implements DeploymentTarget {
         deploymentDirectory = configuration.workspace().toAbsolutePath().normalize().resolve(identity);
         try {
             Files.createDirectories(deploymentDirectory);
+            List<ProcessHandle> existing = findExistingLiveDeployment(deploymentDirectory, configuration.units());
+            if (existing.size() == configuration.units().size()) {
+                activeHandles.clear();
+                activeHandles.addAll(existing);
+                return new PhysicalDeployment(identity, StageState.COMPLETED);
+            }
+            // Partial or stale previous run for the same identity: stop leftover processes before replacing.
+            for (ProcessHandle stale : existing) {
+                if (stale.isAlive()) {
+                    stale.destroyForcibly();
+                }
+            }
+            activeHandles.clear();
             for (LocalProcessTargetConfiguration.Unit unit : configuration.units()) {
                 ResolvedPipelineReleaseArtifact artifact = selected.get(unit.artifactId());
                 Path executable = deploymentDirectory.resolve(unit.artifactId());
@@ -86,7 +100,10 @@ final class LocalProcessTarget implements DeploymentTarget {
                     .redirectOutput(deploymentDirectory.resolve(unit.artifactId() + ".out.log").toFile())
                     .redirectError(deploymentDirectory.resolve(unit.artifactId() + ".err.log").toFile());
                 builder.environment().putAll(unit.environment());
-                processes.add(builder.start());
+                Process started = builder.start();
+                processes.add(started);
+                activeHandles.add(started.toHandle());
+                writePidRecord(deploymentDirectory.resolve(unit.artifactId() + ".tpf-pid"), started.toHandle());
             }
             return new PhysicalDeployment(identity, StageState.COMPLETED);
         } catch (IOException | IllegalArgumentException e) {
@@ -100,11 +117,11 @@ final class LocalProcessTarget implements DeploymentTarget {
         try {
             for (int index = 0; index < configuration.units().size(); index++) {
                 LocalProcessTargetConfiguration.Unit unit = configuration.units().get(index);
-                Process process = processes.get(index);
+                ProcessHandle handle = activeHandles.get(index);
                 if (unit.readiness().http().isBlank()) {
-                    if (!process.isAlive()) throw new IOException("Process exited before activation: " + unit.artifactId());
+                    if (!handle.isAlive()) throw new IOException("Process exited before activation: " + unit.artifactId());
                 } else {
-                    awaitHttp(unit, process);
+                    awaitHttp(unit, handle);
                 }
             }
             return new RuntimeVerification(StageState.COMPLETED, "All local units are ready");
@@ -122,7 +139,7 @@ final class LocalProcessTarget implements DeploymentTarget {
             "Local deployment is active");
     }
 
-    private static void awaitHttp(LocalProcessTargetConfiguration.Unit unit, Process process) throws IOException {
+    private static void awaitHttp(LocalProcessTargetConfiguration.Unit unit, ProcessHandle process) throws IOException {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         Instant deadline = Instant.now().plusSeconds(unit.readiness().timeoutSeconds());
         while (Instant.now().isBefore(deadline)) {
@@ -148,10 +165,55 @@ final class LocalProcessTarget implements DeploymentTarget {
         throw new IOException("Readiness timed out for " + unit.artifactId());
     }
 
+    private static List<ProcessHandle> findExistingLiveDeployment(
+        Path dir,
+        List<LocalProcessTargetConfiguration.Unit> units
+    ) {
+        List<ProcessHandle> live = new ArrayList<>();
+        for (LocalProcessTargetConfiguration.Unit unit : units) {
+            Path pidFile;
+            try {
+                pidFile = dir.resolve(unit.artifactId() + ".tpf-pid");
+            } catch (IllegalArgumentException invalidPath) {
+                continue;
+            }
+            if (!Files.isRegularFile(pidFile)) {
+                continue;
+            }
+            try {
+                String content = Files.readString(pidFile).trim();
+                String[] parts = content.split(":", 2);
+                long pid = Long.parseLong(parts[0]);
+                long expectedStartMs = parts.length > 1 ? Long.parseLong(parts[1]) : -1L;
+                ProcessHandle.of(pid)
+                    .filter(ProcessHandle::isAlive)
+                    .filter(handle -> expectedStartMs < 0
+                        || handle.info().startInstant().map(Instant::toEpochMilli).map(ms -> ms == expectedStartMs).orElse(true))
+                    .ifPresent(live::add);
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore unreadable or corrupted PID tracking record.
+            }
+        }
+        return live;
+    }
+
+    private static void writePidRecord(Path pidFile, ProcessHandle handle) throws IOException {
+        long startMs = handle.info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
+        Files.writeString(pidFile, handle.pid() + ":" + startMs);
+    }
+
     void terminateStartedProcesses() {
         processes.forEach(process -> {
             if (process.isAlive()) process.destroyForcibly();
         });
+        if (deploymentDirectory != null) {
+            for (LocalProcessTargetConfiguration.Unit unit : configuration.units()) {
+                try {
+                    Files.deleteIfExists(deploymentDirectory.resolve(unit.artifactId() + ".tpf-pid"));
+                } catch (IOException | IllegalArgumentException ignored) {
+                }
+            }
+        }
     }
 
     private static void makeExecutable(Path file) throws IOException {

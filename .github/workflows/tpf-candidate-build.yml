@@ -43,7 +43,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
         run: bash scripts/system-tests.sh candidate-version "$EVENT_NAME" "${PR_NUMBER:--}" "$SOURCE_SHA" && bash scripts/system-tests.sh reactor-coordinates && bash scripts/system-tests.sh reactor-dependencies
       - name: Build and install exact candidate reactor
-        run: ./mvnw -B -Dmaven.repo.local="$PWD/.m2/repository" -Dmaven.deploy.skip=true -Dgpg.skip=true -Dtpf.flatten.skip=true clean install
+        run: |
+          OUTPUT_TIMESTAMP="$(git show -s --format=%ct HEAD)"
+          ./mvnw -B -Dmaven.repo.local="$PWD/.m2/repository" -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" -Dmaven.deploy.skip=true -Dgpg.skip=true -Dtpf.flatten.skip=true clean install
       - name: Collect Maven files and preliminary build metadata
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
