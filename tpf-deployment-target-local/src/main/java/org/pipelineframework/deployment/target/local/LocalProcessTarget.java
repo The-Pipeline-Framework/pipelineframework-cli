@@ -51,6 +51,7 @@ final class LocalProcessTarget implements DeploymentTarget {
     private final List<Process> processes = new ArrayList<>();
     private final Map<String, Process> startedByUnit = new LinkedHashMap<>();
     private final List<ProcessHandle> activeHandles = new ArrayList<>();
+    private final Map<String, ProcessHandle> activeByUnit = new LinkedHashMap<>();
     private Path deploymentDirectory;
 
     LocalProcessTarget(LocalProcessTargetConfiguration configuration) {
@@ -103,7 +104,11 @@ final class LocalProcessTarget implements DeploymentTarget {
                         deploymentDirectory, configuration.units(), expectedDigests);
                     if (existing.allMatching()) {
                         activeHandles.clear();
+                        activeByUnit.clear();
                         activeHandles.addAll(existing.matchingHandles());
+                        for (int i = 0; i < configuration.units().size() && i < existing.matchingHandles().size(); i++) {
+                            activeByUnit.put(configuration.units().get(i).artifactId(), existing.matchingHandles().get(i));
+                        }
                         return new PhysicalDeployment(identity, StageState.COMPLETED);
                     }
                     // Partial, stale, or reconfigured previous run: terminate and await exit before replacing.
@@ -111,6 +116,7 @@ final class LocalProcessTarget implements DeploymentTarget {
                         terminateAndWait(stale);
                     }
                     activeHandles.clear();
+                    activeByUnit.clear();
                     for (LocalProcessTargetConfiguration.Unit unit : configuration.units()) {
                         ResolvedPipelineReleaseArtifact artifact = selected.get(unit.artifactId());
                         Path executable = deploymentDirectory.resolve(unit.artifactId());
@@ -133,6 +139,7 @@ final class LocalProcessTarget implements DeploymentTarget {
                         processes.add(started);
                         startedByUnit.put(unit.artifactId(), started);
                         activeHandles.add(started.toHandle());
+                        activeByUnit.put(unit.artifactId(), started.toHandle());
                         writePidRecord(
                             deploymentDirectory.resolve(unit.artifactId() + ".tpf-pid"),
                             started.toHandle(),
@@ -161,7 +168,7 @@ final class LocalProcessTarget implements DeploymentTarget {
             }
             return new RuntimeVerification(StageState.COMPLETED, "All local units are ready");
         } catch (IOException | IllegalArgumentException e) {
-            terminateStartedProcesses();
+            terminateActiveProcesses();
             throw new DeploymentException(DeploymentException.FailureClass.RUNTIME, e.getMessage(), e);
         }
     }
@@ -309,6 +316,27 @@ final class LocalProcessTarget implements DeploymentTarget {
     private static void writePidRecord(Path pidFile, ProcessHandle handle, String configDigest) throws IOException {
         long startMs = handle.info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
         Files.writeString(pidFile, handle.pid() + ":" + startMs + ":" + configDigest);
+    }
+
+    private void terminateActiveProcesses() {
+        terminateStartedProcesses();
+        for (Map.Entry<String, ProcessHandle> entry : activeByUnit.entrySet()) {
+            ProcessHandle handle = entry.getValue();
+            if (handle.isAlive()) {
+                try {
+                    terminateAndWait(handle);
+                } catch (IOException ignored) {
+                }
+            }
+            if (deploymentDirectory != null && !handle.isAlive()) {
+                try {
+                    Files.deleteIfExists(deploymentDirectory.resolve(entry.getKey() + ".tpf-pid"));
+                } catch (IOException | IllegalArgumentException ignored) {
+                }
+            }
+        }
+        activeByUnit.clear();
+        activeHandles.clear();
     }
 
     void terminateStartedProcesses() {
