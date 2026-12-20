@@ -1,12 +1,13 @@
 package org.pipelineframework.connector.mcp;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -21,7 +22,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
 
 import tools.jackson.databind.JsonNode;
@@ -105,8 +105,21 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
         String mcpToolName,
         String inputType,
         String outputType,
-        Optional<McpJsonSchema> inputSchema
+        Optional<McpJsonSchema> inputSchema,
+        boolean providerIdempotencySupported
     ) {
+        public OperationSpec(
+            String operationId,
+            ConnectorOperationKind kind,
+            int majorVersion,
+            String mcpToolName,
+            String inputType,
+            String outputType,
+            Optional<McpJsonSchema> inputSchema
+        ) {
+            this(operationId, kind, majorVersion, mcpToolName, inputType, outputType, inputSchema, false);
+        }
+
         public OperationSpec {
             if (operationId == null || operationId.isBlank()) {
                 throw new IllegalArgumentException("operationId must not be blank");
@@ -233,13 +246,14 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                 initRpc.put("method", "initialize");
                 initRpc.put("params", initParams);
 
-                HttpResponse<byte[]> initResp = sendBoundedPost(
-                    conn, JSON.writeValueAsBytes(initRpc), Optional.empty(), Optional.empty());
-                Optional<ToolCallOutcome> statusErr = checkHttpStatus(initResp.statusCode(), false);
+                RpcHttpResponse initResp = sendStreamingPost(
+                    conn, JSON.writeValueAsBytes(initRpc), Optional.empty(), Optional.empty(), Optional.of(initRequestId));
+                Optional<ToolCallOutcome> statusErr = checkHttpStatus(initResp.statusCode(), false, false);
                 if (statusErr.isPresent()) {
                     return new InitOutcome(Optional.empty(), statusErr);
                 }
-                JsonNode initRoot = decodeRpcResponse(initResp, initRequestId);
+                JsonNode initRoot = initResp.rpcBody().orElseThrow(() ->
+                    new IOException("Expected JSON-RPC object response from MCP server"));
                 if (initRoot.hasNonNull("error")) {
                     return new InitOutcome(Optional.empty(), Optional.of(rpcErrorOutcome(initRoot.get("error"))));
                 }
@@ -247,19 +261,16 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                 if (negotiatedVersion.isEmpty()) {
                     negotiatedVersion = MCP_PROTOCOL_VERSION;
                 }
-                Optional<String> returnedSessionId = initResp.headers()
-                    .firstValue(SESSION_ID_HEADER)
-                    .map(String::trim)
-                    .filter(v -> !v.isEmpty());
+                Optional<String> returnedSessionId = initResp.sessionId();
                 McpSessionState established = new McpSessionState(
                     conn.endpointUri(), negotiatedVersion, returnedSessionId);
 
                 Map<String, Object> initializedNotification = new LinkedHashMap<>();
                 initializedNotification.put("jsonrpc", "2.0");
                 initializedNotification.put("method", "notifications/initialized");
-                HttpResponse<byte[]> notifResp = sendBoundedPost(
-                    conn, JSON.writeValueAsBytes(initializedNotification), Optional.of(established), Optional.empty());
-                Optional<ToolCallOutcome> notifErr = checkHttpStatus(notifResp.statusCode(), true);
+                RpcHttpResponse notifResp = sendStreamingPost(
+                    conn, JSON.writeValueAsBytes(initializedNotification), Optional.of(established), Optional.empty(), Optional.empty());
+                Optional<ToolCallOutcome> notifErr = checkHttpStatus(notifResp.statusCode(), true, false);
                 if (notifErr.isPresent()) {
                     return new InitOutcome(Optional.empty(), notifErr);
                 }
@@ -300,79 +311,95 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
                 "mcp-invalid-arguments", "Invalid MCP tool arguments: " + invalid.getMessage());
         }
 
-        InitOutcome init = ensureInitialized(conn);
-        if (init.error().isPresent()) {
-            return init.error().orElseThrow();
-        }
-        McpSessionState session = init.session().orElseThrow();
+        boolean unconfirmedCommand = spec.kind() == ConnectorOperationKind.COMMAND && !spec.providerIdempotencySupported();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            InitOutcome init = ensureInitialized(conn);
+            if (init.error().isPresent()) {
+                return init.error().orElseThrow();
+            }
+            McpSessionState session = init.session().orElseThrow();
 
-        try {
-            String requestId = UUID.randomUUID().toString();
-            Map<String, Object> params = new LinkedHashMap<>();
-            params.put("name", spec.mcpToolName());
-            params.put("arguments", inputNode);
-            idempotencyKey.ifPresent(key -> params.put("_meta", Map.of("providerIdempotencyKey", key)));
+            try {
+                String requestId = UUID.randomUUID().toString();
+                Map<String, Object> params = new LinkedHashMap<>();
+                params.put("name", spec.mcpToolName());
+                params.put("arguments", inputNode);
+                idempotencyKey.ifPresent(key -> params.put("_meta", Map.of("providerIdempotencyKey", key)));
 
-            Map<String, Object> rpc = new LinkedHashMap<>();
-            rpc.put("jsonrpc", "2.0");
-            rpc.put("id", requestId);
-            rpc.put("method", "tools/call");
-            rpc.put("params", params);
-            byte[] body = JSON.writeValueAsBytes(rpc);
+                Map<String, Object> rpc = new LinkedHashMap<>();
+                rpc.put("jsonrpc", "2.0");
+                rpc.put("id", requestId);
+                rpc.put("method", "tools/call");
+                rpc.put("params", params);
+                byte[] body = JSON.writeValueAsBytes(rpc);
 
-            HttpResponse<byte[]> resp = sendBoundedPost(conn, body, Optional.of(session), idempotencyKey);
-            int status = resp.statusCode();
-            if (status == 404 && session.sessionId().isPresent()) {
-                synchronized (sessionLock) {
-                    sessionState = Optional.empty();
+                RpcHttpResponse resp = sendStreamingPost(
+                    conn, body, Optional.of(session), idempotencyKey, Optional.of(requestId));
+                int status = resp.statusCode();
+                if (status == 404 && session.sessionId().isPresent()) {
+                    synchronized (sessionLock) {
+                        if (sessionState.equals(Optional.of(session))) {
+                            sessionState = Optional.empty();
+                        }
+                    }
+                    if (attempt == 0) {
+                        continue;
+                    }
                 }
-            }
-            Optional<ToolCallOutcome> statusErr = checkHttpStatus(status, false);
-            if (statusErr.isPresent()) {
-                return statusErr.orElseThrow();
-            }
-            JsonNode root = decodeRpcResponse(resp, requestId);
-            if (root.hasNonNull("error")) {
-                return rpcErrorOutcome(root.get("error"));
-            }
-            JsonNode result = root.path("result");
-            if (result.path("isError").asBoolean(false)) {
+                Optional<ToolCallOutcome> statusErr = checkHttpStatus(status, false, unconfirmedCommand);
+                if (statusErr.isPresent()) {
+                    return statusErr.orElseThrow();
+                }
+                JsonNode root = resp.rpcBody().orElseThrow(() ->
+                    new IOException("Expected JSON-RPC object response from MCP server"));
+                if (root.hasNonNull("error")) {
+                    return rpcErrorOutcome(root.get("error"));
+                }
+                JsonNode result = root.path("result");
+                if (result.path("isError").asBoolean(false)) {
+                    return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
+                        "mcp-tool-error", result.path("content").toString());
+                }
+                JsonNode structured = result.get("structuredContent");
+                if (structured == null || structured.isNull()) {
+                    return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
+                        "mcp-missing-structured-content",
+                        "MCP tool '" + spec.mcpToolName() + "' returned no structuredContent");
+                }
+                String canonicalOut = catalogue.validateAndCanonicalize(
+                    spec.outputType(), JSON.writeValueAsString(structured));
+                return new ToolCallOutcome(
+                    CallStatus.OK,
+                    Optional.of(JSON.readTree(canonicalOut.getBytes(StandardCharsets.UTF_8))),
+                    "", "");
+            } catch (ResponseTooLargeException tooLarge) {
                 return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
-                    "mcp-tool-error", result.path("content").toString());
-            }
-            JsonNode structured = result.get("structuredContent");
-            if (structured == null || structured.isNull()) {
+                    "mcp-response-too-large", tooLarge.getMessage());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return new ToolCallOutcome(CallStatus.AMBIGUOUS, Optional.empty(),
+                    "mcp-interrupted", "Interrupted invoking MCP tool " + spec.mcpToolName());
+            } catch (IOException transport) {
+                return new ToolCallOutcome(CallStatus.AMBIGUOUS, Optional.empty(),
+                    "mcp-transport-error", "MCP transport failure: " + transport.getMessage());
+            } catch (RuntimeException schemaErr) {
                 return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
-                    "mcp-missing-structured-content",
-                    "MCP tool '" + spec.mcpToolName() + "' returned no structuredContent");
+                    "mcp-schema-violation", "MCP output violated canonical schema: " + schemaErr.getMessage());
             }
-            String canonicalOut = catalogue.validateAndCanonicalize(
-                spec.outputType(), JSON.writeValueAsString(structured));
-            return new ToolCallOutcome(
-                CallStatus.OK,
-                Optional.of(JSON.readTree(canonicalOut.getBytes(StandardCharsets.UTF_8))),
-                "", "");
-        } catch (ResponseTooLargeException tooLarge) {
-            return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
-                "mcp-response-too-large", tooLarge.getMessage());
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return new ToolCallOutcome(CallStatus.AMBIGUOUS, Optional.empty(),
-                "mcp-interrupted", "Interrupted invoking MCP tool " + spec.mcpToolName());
-        } catch (IOException transport) {
-            return new ToolCallOutcome(CallStatus.AMBIGUOUS, Optional.empty(),
-                "mcp-transport-error", "MCP transport failure: " + transport.getMessage());
-        } catch (RuntimeException schemaErr) {
-            return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
-                "mcp-schema-violation", "MCP output violated canonical schema: " + schemaErr.getMessage());
         }
+        return new ToolCallOutcome(CallStatus.TERMINAL_ERROR, Optional.empty(),
+            "mcp-http-404", "MCP session expired and could not be re-established");
     }
 
-    private static HttpResponse<byte[]> sendBoundedPost(
+    private record RpcHttpResponse(int statusCode, Optional<String> sessionId, Optional<JsonNode> rpcBody) {
+    }
+
+    private static RpcHttpResponse sendStreamingPost(
         Connection conn,
         byte[] body,
         Optional<McpSessionState> session,
-        Optional<String> idempotencyKey
+        Optional<String> idempotencyKey,
+        Optional<String> expectedRequestId
     ) throws IOException, InterruptedException {
         HttpRequest.Builder req = HttpRequest.newBuilder(conn.endpointUri())
             .timeout(REQUEST_TIMEOUT)
@@ -385,27 +412,174 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
             state.sessionId().ifPresent(id -> req.header(SESSION_ID_HEADER, id));
         });
         idempotencyKey.ifPresent(key -> req.header("Idempotency-Key", key));
-        try {
-            return conn.httpClient().send(
-                req.build(),
-                responseInfo -> new BoundedBytesBodySubscriber(conn.maxResponseBytes()));
+        HttpResponse<InputStream> response = conn.httpClient().send(
+            req.build(), HttpResponse.BodyHandlers.ofInputStream());
+        int status = response.statusCode();
+        Optional<String> returnedSessionId = response.headers()
+            .firstValue(SESSION_ID_HEADER)
+            .map(String::trim)
+            .filter(v -> !v.isEmpty());
+        java.util.concurrent.ScheduledExecutorService deadlineScheduler =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread t = new Thread(runnable, "tpf-mcp-body-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+        java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
+        try (InputStream rawStream = response.body()) {
+            java.util.concurrent.ScheduledFuture<?> timeoutGuard = deadlineScheduler.schedule(() -> {
+                timedOut.set(true);
+                try {
+                    rawStream.close();
+                } catch (IOException ignored) {
+                }
+            }, REQUEST_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+            try {
+                if (status != 200 || expectedRequestId.isEmpty()) {
+                    return new RpcHttpResponse(status, returnedSessionId, Optional.empty());
+                }
+                String contentType = response.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
+                JsonNode rpcNode;
+                if (contentType.startsWith("text/event-stream")) {
+                    rpcNode = decodeSseStream(rawStream, conn.maxResponseBytes(), expectedRequestId.orElseThrow());
+                } else {
+                    byte[] bytes = readBoundedBytes(rawStream, conn.maxResponseBytes());
+                    rpcNode = JSON.readTree(bytes);
+                    if (rpcNode == null || !rpcNode.isObject()) {
+                        throw new IOException("Expected JSON-RPC object response from MCP server");
+                    }
+                    if (!expectedRequestId.orElseThrow().equals(rpcNode.path("id").asString(""))) {
+                        throw new IOException("MCP JSON-RPC response id did not match expected request id "
+                            + expectedRequestId.orElseThrow());
+                    }
+                }
+                return new RpcHttpResponse(status, returnedSessionId, Optional.of(rpcNode));
+            } finally {
+                timeoutGuard.cancel(false);
+            }
         } catch (IOException failure) {
+            if (timedOut.get()) {
+                throw new IOException("Timed out reading MCP response body after " + REQUEST_TIMEOUT.toSeconds() + "s", failure);
+            }
             ResponseTooLargeException tooLarge = findCause(failure, ResponseTooLargeException.class);
             if (tooLarge != null) {
                 throw tooLarge;
             }
             throw failure;
+        } finally {
+            deadlineScheduler.shutdownNow();
         }
     }
 
-    private static Optional<ToolCallOutcome> checkHttpStatus(int status, boolean allowAcceptedNoContent) {
+    private static byte[] readBoundedBytes(InputStream stream, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int total = 0;
+        int read;
+        while ((read = stream.read(buf)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new ResponseTooLargeException(maxBytes);
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static JsonNode decodeSseStream(InputStream rawStream, int maxBytes, String expectedRequestId)
+        throws IOException {
+        BufferedInputStream in = new BufferedInputStream(rawStream);
+        ByteArrayOutputStream lineBuf = new ByteArrayOutputStream();
+        StringBuilder dataBuf = new StringBuilder();
+        int totalBytes = 0;
+        int b;
+        while ((b = in.read()) != -1) {
+            totalBytes++;
+            if (totalBytes > maxBytes) {
+                throw new ResponseTooLargeException(maxBytes);
+            }
+            if (b == '\n') {
+                byte[] rawLine = lineBuf.toByteArray();
+                lineBuf.reset();
+                int len = rawLine.length;
+                if (len > 0 && rawLine[len - 1] == '\r') {
+                    len--;
+                }
+                String line = new String(rawLine, 0, len, StandardCharsets.UTF_8);
+                JsonNode matched = processSseLine(line, dataBuf, expectedRequestId);
+                if (matched != null) {
+                    return matched;
+                }
+            } else {
+                lineBuf.write(b);
+            }
+        }
+        if (lineBuf.size() > 0) {
+            byte[] rawLine = lineBuf.toByteArray();
+            int len = rawLine.length;
+            if (len > 0 && rawLine[len - 1] == '\r') {
+                len--;
+            }
+            JsonNode matched = processSseLine(new String(rawLine, 0, len, StandardCharsets.UTF_8), dataBuf, expectedRequestId);
+            if (matched != null) {
+                return matched;
+            }
+        }
+        JsonNode matched = processSseLine("", dataBuf, expectedRequestId);
+        if (matched != null) {
+            return matched;
+        }
+        throw new IOException("MCP SSE response stream contained no JSON-RPC response for id " + expectedRequestId);
+    }
+
+    private static JsonNode processSseLine(String line, StringBuilder dataBuf, String expectedRequestId)
+        throws IOException {
+        if (line.isEmpty()) {
+            if (dataBuf.length() > 0) {
+                String payload = dataBuf.toString();
+                dataBuf.setLength(0);
+                JsonNode candidate = JSON.readTree(payload);
+                if (candidate != null && candidate.isObject()
+                    && (candidate.has("result") || candidate.has("error"))
+                    && expectedRequestId.equals(candidate.path("id").asString(""))) {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+        if (line.startsWith(":")) {
+            return null;
+        }
+        if (line.startsWith("data:")) {
+            String value = line.substring("data:".length());
+            if (value.startsWith(" ")) {
+                value = value.substring(1);
+            }
+            if (dataBuf.length() > 0) {
+                dataBuf.append('\n');
+            }
+            dataBuf.append(value);
+        }
+        return null;
+    }
+
+    private static Optional<ToolCallOutcome> checkHttpStatus(
+        int status,
+        boolean allowAcceptedNoContent,
+        boolean unconfirmedCommand
+    ) {
         if (status == 401 || status == 403) {
             return Optional.of(new ToolCallOutcome(CallStatus.AUTH_REQUIRED, Optional.empty(),
                 "mcp-unauthorized", "MCP server rejected credentials (HTTP " + status + ")"));
         }
-        if (status == 429 || status >= 500) {
+        if (status == 429) {
             return Optional.of(new ToolCallOutcome(CallStatus.RETRYABLE_ERROR, Optional.empty(),
                 "mcp-http-" + status, "Transient MCP server failure (HTTP " + status + ")"));
+        }
+        if (status >= 500) {
+            CallStatus callStatus = unconfirmedCommand ? CallStatus.AMBIGUOUS : CallStatus.RETRYABLE_ERROR;
+            return Optional.of(new ToolCallOutcome(callStatus, Optional.empty(),
+                "mcp-http-" + status, "MCP server failure (HTTP " + status + ")"));
         }
         if (status == 200 || (allowAcceptedNoContent && (status == 202 || status == 204))) {
             return Optional.empty();
@@ -422,63 +596,6 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
             err.path("message").asString("MCP JSON-RPC error"));
     }
 
-    private static JsonNode decodeRpcResponse(HttpResponse<byte[]> resp, String expectedRequestId) throws IOException {
-        String contentType = resp.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
-        if (contentType.startsWith("text/event-stream")) {
-            return decodeSseRpcResponse(resp.body(), expectedRequestId);
-        }
-        JsonNode root = JSON.readTree(resp.body());
-        if (root == null || !root.isObject()) {
-            throw new IOException("Expected JSON-RPC object response from MCP server");
-        }
-        return root;
-    }
-
-    private static JsonNode decodeSseRpcResponse(byte[] body, String expectedRequestId) throws IOException {
-        String text = new String(body, StandardCharsets.UTF_8);
-        String[] lines = text.split("\r?\n", -1);
-        StringBuilder dataBuf = new StringBuilder();
-        JsonNode fallbackResponse = null;
-
-        for (int i = 0; i <= lines.length; i++) {
-            String line = i < lines.length ? lines[i] : "";
-            if (line.isEmpty()) {
-                if (dataBuf.length() > 0) {
-                    String payload = dataBuf.toString();
-                    dataBuf.setLength(0);
-                    JsonNode candidate = JSON.readTree(payload);
-                    if (candidate != null && candidate.isObject()
-                        && (candidate.has("result") || candidate.has("error"))) {
-                        if (expectedRequestId.equals(candidate.path("id").asString(""))) {
-                            return candidate;
-                        }
-                        if (fallbackResponse == null && !candidate.has("method")) {
-                            fallbackResponse = candidate;
-                        }
-                    }
-                }
-                continue;
-            }
-            if (line.startsWith(":")) {
-                continue;
-            }
-            if (line.startsWith("data:")) {
-                String value = line.substring("data:".length());
-                if (value.startsWith(" ")) {
-                    value = value.substring(1);
-                }
-                if (dataBuf.length() > 0) {
-                    dataBuf.append('\n');
-                }
-                dataBuf.append(value);
-            }
-        }
-        if (fallbackResponse != null) {
-            return fallbackResponse;
-        }
-        throw new IOException("MCP SSE response stream contained no JSON-RPC response for id " + expectedRequestId);
-    }
-
     private static <T extends Throwable> T findCause(Throwable root, Class<T> type) {
         Throwable cur = root;
         while (cur != null) {
@@ -493,64 +610,6 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
     private static final class ResponseTooLargeException extends IOException {
         private ResponseTooLargeException(int maxBytes) {
             super("MCP response exceeded maxResponseBytes (" + maxBytes + ")");
-        }
-    }
-
-    /** Bounded {@link HttpResponse.BodySubscriber} cancelling reception immediately when {@code maxBytes} is exceeded. */
-    private static final class BoundedBytesBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
-        private final int maxBytes;
-        private final CompletableFuture<byte[]> future = new CompletableFuture<>();
-        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        private volatile Flow.Subscription subscription;
-        private int totalBytes;
-
-        private BoundedBytesBodySubscriber(int maxBytes) {
-            this.maxBytes = maxBytes;
-        }
-
-        @Override
-        public CompletionStage<byte[]> getBody() {
-            return future;
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription subscription) {
-            this.subscription = subscription;
-            subscription.request(Long.MAX_VALUE);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> items) {
-            if (future.isDone()) {
-                return;
-            }
-            for (ByteBuffer buf : items) {
-                int remaining = buf.remaining();
-                if (totalBytes + remaining > maxBytes) {
-                    Flow.Subscription sub = this.subscription;
-                    if (sub != null) {
-                        sub.cancel();
-                    }
-                    future.completeExceptionally(new ResponseTooLargeException(maxBytes));
-                    return;
-                }
-                byte[] chunk = new byte[remaining];
-                buf.get(chunk);
-                out.write(chunk, 0, remaining);
-                totalBytes += remaining;
-            }
-        }
-
-        @Override
-        public void onError(Throwable throwable) {
-            future.completeExceptionally(throwable);
-        }
-
-        @Override
-        public void onComplete() {
-            if (!future.isDone()) {
-                future.complete(out.toByteArray());
-            }
         }
     }
 
@@ -627,7 +686,9 @@ public final class DevMcpConnector implements ConnectorProvider<DevMcpConnector.
         @Override
         public CommandCapabilities capabilities() {
             return new CommandCapabilities(
-                true, true, false,
+                spec.providerIdempotencySupported(),
+                spec.providerIdempotencySupported(),
+                false,
                 CommandExecutionPosture.UNSPECIFIED,
                 CommandMachineConfirmation.PROVIDER_ACKNOWLEDGED,
                 false, Set.of());

@@ -1049,7 +1049,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                             && Boolean.parseBoolean(String.valueOf(cfg.getOrDefault("reconciliationSupported", false)));
                         boolean hasIdempotency = isHttp
                             ? hasHttpIdempotencyHeader(cfg, sel.operation())
-                            : !isGraphQl || hasGraphQlIdempotencyHeader(cfg, sel.operation());
+                            : isMcp
+                                ? hasMcpProviderIdempotency(cfg, sel.operation())
+                                : !isGraphQl || hasGraphQlIdempotencyHeader(cfg, sel.operation());
                         CommandDescriptor desc = CommandDescriptor.nativeCommand(
                             stepId,
                             new NativeCommandSelector(
@@ -1192,6 +1194,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         try {
             String path = ex.getRequestURI().getPath();
             if ("POST".equals(ex.getRequestMethod()) && "/runs".equals(path)) {
+                if (rejectUntrustedRequest(ex, true)) {
+                    return;
+                }
                 JsonNode body = JSON.readTree(ex.getRequestBody().readAllBytes());
                 String tenant = body.path("tenantId").asString("default");
                 String key = body.path("executionKey").asString();
@@ -1231,6 +1236,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             if (!"POST".equals(ex.getRequestMethod())) {
                 ex.getResponseHeaders().set("Allow", "POST");
                 respond(ex, 405, Map.of("error", "method_not_allowed"));
+                return;
+            }
+            if (rejectUntrustedRequest(ex, true)) {
                 return;
             }
             JsonNode body = JSON.readTree(ex.getRequestBody().readAllBytes());
@@ -1281,6 +1289,9 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             if (!"POST".equals(ex.getRequestMethod())) {
                 ex.getResponseHeaders().set("Allow", "POST");
                 respond(ex, 405, Map.of("error", "method_not_allowed"));
+                return;
+            }
+            if (rejectUntrustedRequest(ex, false)) {
                 return;
             }
             byte[] raw = ex.getRequestBody().readAllBytes();
@@ -1756,8 +1767,23 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
                 throw new IllegalArgumentException("Invalid mcp.client inputSchema for operation " + operationId, e);
             }
         }
+        boolean providerIdempotencySupported = hasMcpProviderIdempotency(bindingCfg, operationId);
         return new DevMcpConnector.OperationSpec(
-            operationId, kind, majorVersion, toolName, inputType, outputType, inputSchema);
+            operationId, kind, majorVersion, toolName, inputType, outputType, inputSchema,
+            providerIdempotencySupported);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasMcpProviderIdempotency(Map<String, Object> bindingCfg, String operationId) {
+        if (bindingCfg == null) {
+            return false;
+        }
+        Map<String, Object> opCfg = bindingCfg.get("operations") instanceof Map<?, ?> opsMap
+            && opsMap.get(operationId) instanceof Map<?, ?> found
+            ? (Map<String, Object>) found
+            : Map.of();
+        Object raw = opCfg.get("providerIdempotencySupported");
+        return Boolean.TRUE.equals(raw) || "true".equalsIgnoreCase(String.valueOf(raw));
     }
 
     private static ObjectBindingSpec parseObjectBindingSpec(String bindingName, Map<String, Object> cfg) {
@@ -1805,6 +1831,74 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
         } catch (NumberFormatException e) {
             return defaultValue;
         }
+    }
+
+    private boolean rejectUntrustedRequest(HttpExchange ex, boolean requireJsonContentType) throws IOException {
+        String hostHeader = ex.getRequestHeaders().getFirst("Host");
+        if (hostHeader != null && !hostHeader.isBlank() && !isLoopbackHostHeader(hostHeader)) {
+            respond(ex, 403, Map.of("error", "forbidden_host", "message", "Untrusted Host header"));
+            return true;
+        }
+        String origin = ex.getRequestHeaders().getFirst("Origin");
+        if (origin != null && !origin.isBlank() && !isAllowedLoopbackOrigin(origin, ex.getLocalAddress().getPort())) {
+            respond(ex, 403, Map.of("error", "forbidden_origin", "message", "Untrusted browser Origin header"));
+            return true;
+        }
+        String secFetchSite = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
+        if (secFetchSite != null && !secFetchSite.isBlank()) {
+            String normalizedSite = secFetchSite.trim().toLowerCase(Locale.ROOT);
+            if (!"same-origin".equals(normalizedSite) && !"none".equals(normalizedSite)) {
+                respond(ex, 403, Map.of("error", "forbidden_origin", "message", "Cross-site browser request rejected"));
+                return true;
+            }
+        }
+        String contentType = ex.getRequestHeaders().getFirst("Content-Type");
+        if (contentType != null && !contentType.isBlank()) {
+            String mediaType = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+            if (!"application/json".equals(mediaType)) {
+                respond(ex, 415, Map.of("error", "unsupported_media_type", "message", "Expected application/json"));
+                return true;
+            }
+        } else if (requireJsonContentType) {
+            respond(ex, 415, Map.of("error", "unsupported_media_type", "message", "Content-Type: application/json is required"));
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isLoopbackHostHeader(String rawHost) {
+        try {
+            URI parsed = URI.create("http://" + rawHost.trim());
+            String host = parsed.getHost();
+            return isLoopbackHostName(host);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    private boolean isAllowedLoopbackOrigin(String origin, int listenerPort) {
+        try {
+            URI parsed = URI.create(origin.trim());
+            if (!"http".equalsIgnoreCase(parsed.getScheme())) {
+                return false;
+            }
+            if (!isLoopbackHostName(parsed.getHost())) {
+                return false;
+            }
+            int originPort = parsed.getPort() == -1 ? 80 : parsed.getPort();
+            return listenerPort > 0 && originPort == listenerPort;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean isLoopbackHostName(String host) {
+        if (host == null) {
+            return false;
+        }
+        String normalized = host.toLowerCase(Locale.ROOT);
+        return "127.0.0.1".equals(normalized) || "localhost".equals(normalized)
+            || "::1".equals(normalized) || "[::1]".equals(normalized);
     }
 
     private static void respond(HttpExchange ex, int status, Object body) throws IOException {
@@ -1932,10 +2026,14 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             PipelineYamlStep ys = yamlByToken.get(normalizeToken(step.name()));
             if (ys != null && ys.operationSelection().isPresent()) {
                 PipelineYamlConnectorBinding binding = yamlConfig.connectors().get(ys.operationSelection().orElseThrow().using());
-                if (binding != null && binding.config() != null) {
-                    Optional<Integer> declaredMs = parsePositiveInt(binding.config().get("timeoutMs"));
-                    if (declaredMs.isPresent()) {
-                        stepBudgetMs = Math.max(stepBudgetMs, declaredMs.orElseThrow());
+                if (binding != null) {
+                    long providerDefaultMs = defaultConnectorTimeoutMs(binding.provider());
+                    stepBudgetMs = Math.max(stepBudgetMs, providerDefaultMs);
+                    if (binding.config() != null) {
+                        Optional<Integer> declaredMs = parsePositiveInt(binding.config().get("timeoutMs"));
+                        if (declaredMs.isPresent()) {
+                            stepBudgetMs = Math.max(stepBudgetMs, declaredMs.orElseThrow());
+                        }
                     }
                 }
             }
@@ -1946,6 +2044,23 @@ public final class TpfLocalDevRuntime implements AutoCloseable {
             effectiveMs = Math.max(effectiveMs, requestedTimeout.orElseThrow().toMillis());
         }
         return Duration.ofMillis(effectiveMs);
+    }
+
+    private static long defaultConnectorTimeoutMs(String provider) {
+        if (provider == null) {
+            return 0L;
+        }
+        if (isLlmQueryProvider(provider)) {
+            return 60_000L;
+        }
+        if ("mcp.client".equalsIgnoreCase(provider.trim())) {
+            // Budget covers tool call + 404 session re-initialize + initialized notification + retry.
+            return 60_000L;
+        }
+        if (isEmbeddingQueryProvider(provider) || isGraphQlProvider(provider) || isGmailQueryProvider(provider)) {
+            return 30_000L;
+        }
+        return 0L;
     }
 
     private static Optional<Integer> parsePositiveInt(Object raw) {

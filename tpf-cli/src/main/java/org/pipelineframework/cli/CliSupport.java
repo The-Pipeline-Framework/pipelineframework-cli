@@ -28,7 +28,16 @@ final class CliSupport {
     }
 
     static ResolverProfile verificationProfile(Path config, String profile) throws Exception {
-        if (!Files.isRegularFile(config)) return ResolverProfile.localOnly();
+        return verificationProfile(config, profile, false);
+    }
+
+    static ResolverProfile verificationProfile(Path config, String profile, boolean explicitConfig) throws Exception {
+        if (!Files.isRegularFile(config)) {
+            if (explicitConfig || (profile != null && !profile.isBlank())) {
+                throw new IllegalArgumentException("Deployment configuration does not exist: " + config);
+            }
+            return ResolverProfile.localOnly();
+        }
         DeploymentConfiguration loaded = configuration(config);
         if (profile != null && !profile.isBlank()) {
             ResolverProfile selected = loaded.resolverProfiles().get(profile);
