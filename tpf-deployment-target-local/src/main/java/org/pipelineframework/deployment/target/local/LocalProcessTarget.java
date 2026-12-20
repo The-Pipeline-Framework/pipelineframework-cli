@@ -81,10 +81,13 @@ final class LocalProcessTarget implements DeploymentTarget {
 
     @Override
     public PhysicalDeployment materialize(DeploymentPlan plan, ReleaseRegistration registration) throws DeploymentException {
-        String identity = plan.release().loaded().descriptorDigest().substring("sha256:".length(), "sha256:".length() + 16);
+        String releaseIdentity = plan.release().loaded().descriptorDigest().substring("sha256:".length(), "sha256:".length() + 16);
         String envName = plan.request() != null && plan.request().environment() != null
             ? plan.request().environment().trim()
             : "";
+        String identity = envName.isEmpty()
+            ? releaseIdentity
+            : releaseIdentity + "-" + sha256Prefix(envName, 12);
         deploymentDirectory = configuration.workspace().toAbsolutePath().normalize().resolve(identity);
         try {
             Files.createDirectories(deploymentDirectory);
@@ -262,6 +265,16 @@ final class LocalProcessTarget implements DeploymentTarget {
                 updateDigest(digest, "var:" + entry.getKey() + "=" + entry.getValue());
             }
             return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String sha256Prefix(String value, int hexLength) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, value);
+            return HexFormat.of().formatHex(digest.digest()).substring(0, hexLength);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
