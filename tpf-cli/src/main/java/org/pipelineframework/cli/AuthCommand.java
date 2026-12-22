@@ -75,6 +75,10 @@ final class AuthCommand implements Runnable {
 
         private record DiscoveredAuth(URI issuer, String clientId, Set<String> verificationHosts) {}
 
+        private static final class UsageException extends IllegalArgumentException {
+            UsageException(String message) { super(message); }
+        }
+
         private DiscoveredAuth resolveAuthParameters() throws Exception {
             URI resolvedIssuer = issuer;
             String resolvedClientId = clientId == null ? null : clientId.trim();
@@ -83,7 +87,7 @@ final class AuthCommand implements Runnable {
             if (resolvedIssuer == null || resolvedClientId == null || resolvedClientId.isBlank()) {
                 URI discoveryBase = resolveDiscoveryEndpoint();
                 if (discoveryBase == null) {
-                    throw new IllegalArgumentException(
+                    throw new UsageException(
                         "Missing --issuer and --client-id; pass them explicitly or provide --endpoint <url> or an environment in tpf-deploy.yaml");
                 }
                 DiscoveredAuth discovered = discover(discoveryBase);
@@ -92,7 +96,7 @@ final class AuthCommand implements Runnable {
                 trustedHosts.addAll(discovered.verificationHosts());
             }
             if (resolvedIssuer == null || resolvedClientId == null || resolvedClientId.isBlank()) {
-                throw new IllegalArgumentException("Both issuer and client-id are required for device login");
+                throw new UsageException("Both issuer and client-id are required for device login");
             }
             validateHttpsOrLoopback(resolvedIssuer);
             return new DiscoveredAuth(resolvedIssuer, resolvedClientId, trustedHosts);
@@ -106,7 +110,7 @@ final class AuthCommand implements Runnable {
             Path configPath = config == null ? Path.of("tpf-deploy.yaml") : config;
             if (!Files.isRegularFile(configPath)) {
                 if (environment != null && !environment.isBlank()) {
-                    throw new IllegalArgumentException("Deployment configuration does not exist: " + configPath);
+                    throw new UsageException("Deployment configuration does not exist: " + configPath);
                 }
                 return null;
             }
@@ -115,7 +119,7 @@ final class AuthCommand implements Runnable {
             if (environment != null && !environment.isBlank()) {
                 envConfig = loaded.environments().get(environment.trim());
                 if (envConfig == null) {
-                    throw new IllegalArgumentException("Unknown environment " + environment);
+                    throw new UsageException("Unknown environment " + environment);
                 }
             } else {
                 var remoteEnvs = loaded.environments().entrySet().stream()
@@ -127,7 +131,7 @@ final class AuthCommand implements Runnable {
                 envConfig = remoteEnvs.getFirst().getValue();
             }
             if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
-                throw new IllegalArgumentException(
+                throw new UsageException(
                     "Auth discovery requires a remote-http environment; found target type " + envConfig.targetType());
             }
             RemoteHttpTargetConfiguration remoteConfig =
@@ -154,7 +158,9 @@ final class AuthCommand implements Runnable {
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-            HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> response = http.send(
+                request,
+                HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), MAX_DISCOVERY_BYTES));
             if (response.statusCode() != 200) {
                 throw new IllegalStateException("Auth discovery returned HTTP " + response.statusCode());
             }
@@ -202,7 +208,7 @@ final class AuthCommand implements Runnable {
 
         private static boolean isValidHostname(String host) {
             return host != null && !host.isBlank() && host.length() <= 253
-                && host.matches("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
+                && host.matches("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$");
         }
 
         @Override public Integer call() {
@@ -240,7 +246,7 @@ final class AuthCommand implements Runnable {
                 }
                 return failure();
             } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return failure(); }
-            catch (IllegalArgumentException missingInput) {
+            catch (UsageException missingInput) {
                 spec.commandLine().getErr().println("tpf: " + missingInput.getMessage());
                 return CliSupport.INVALID_INPUT;
             }

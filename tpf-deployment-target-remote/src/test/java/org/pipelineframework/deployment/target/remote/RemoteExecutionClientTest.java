@@ -183,4 +183,64 @@ class RemoteExecutionClientTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void preservesHighPrecisionDecimalsAndEnforcesPollingDeadlineStrictly() throws Exception {
+        PipelineContractDescriptor contract = new PipelineContractDescriptor(
+            3, "org.example.ledger", "sha256:abc", "sha256:def", "FUNCTION", "REST", "app", false, "PIPELINE_RUNTIME",
+            List.of(), new PipelineBundleCapabilities(false, List.of()),
+            Map.of("LedgerInput", Map.of("definitionFingerprint", "def-fp-1", "runtimeClass", "org.example.LedgerInput")),
+            "cat-fp-1", null, List.of(), List.of(), List.of(),
+            Map.of("inputCanonicalTypeId", "LedgerInput", "outputCanonicalTypeId", "LedgerResult", "schemaVersion", 1));
+
+        String exactDecimal = "100.500000000000000001";
+        byte[] envelope = RemoteExecutionClient.encodeCanonicalInput(
+            contract, ("{\"amount\":" + exactDecimal + "}").getBytes(StandardCharsets.UTF_8));
+        JsonNode envelopeNode = JSON.readTree(envelope);
+        JsonNode inner = JSON.readTree(envelopeNode.path("payload").asString());
+        String encodedInner = new String(Base64.getDecoder().decode(inner.path("payload").asString()), StandardCharsets.UTF_8);
+        assertTrue(encodedInner.contains(exactDecimal), "High-precision decimal must not be rounded: " + encodedInner);
+
+        JsonNode decoded = RemoteExecutionClient.decodeCanonicalResult(envelopeNode);
+        assertEquals(new java.math.BigDecimal(exactDecimal), decoded.path("amount").decimalValue());
+
+        // Strict deadline check: after sleep advances clock to deadline, no second request is dispatched.
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/api/v1/organizations/org_1/applications/allset/environments/staging/executions", exchange -> {
+            calls.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            byte[] resp = "{\"status\":\"PENDING_ADMISSION\",\"clientKey\":\"k-deadline\",\"executionId\":null}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(202, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var now = new AtomicReference<>(Instant.parse("2026-12-22T12:00:00Z"));
+            Clock advancingClock = new Clock() {
+                @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+                @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+                @Override public Instant instant() { return now.get(); }
+            };
+            var config = new RemoteHttpTargetConfiguration(
+                URI.create("http://127.0.0.1:" + port), "org_1", "allset", "staging", "MANAGED", "env:TPF_EXECUTE_TOKEN");
+            var client = new RemoteExecutionClient(
+                config,
+                ref -> Optional.of(new Credential.Bearer("exec-tok")),
+                HttpClient.newHttpClient(),
+                advancingClock,
+                delay -> now.set(now.get().plus(delay)));
+
+            DeploymentException timeout = assertThrows(
+                DeploymentException.class,
+                () -> client.execute("dep_123", "k-deadline", envelope, true, Duration.ofSeconds(1), Duration.ofSeconds(1)));
+            assertTrue(timeout.getMessage().contains("Timed out"), timeout.getMessage());
+            assertEquals(1, calls.get(), "Must not dispatch another request after deadline elapses");
+        } finally {
+            server.stop(0);
+        }
+    }
 }

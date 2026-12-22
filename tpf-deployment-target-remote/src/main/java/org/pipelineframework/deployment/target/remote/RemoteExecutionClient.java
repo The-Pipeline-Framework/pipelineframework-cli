@@ -20,12 +20,15 @@ import org.pipelineframework.deployment.release.Credential;
 import org.pipelineframework.deployment.release.CredentialResolver;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** Client for remote TPF execution submission, polling, and canonical payload wrapping/decoding. */
 public final class RemoteExecutionClient {
-    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder()
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .build();
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
 
     public static final String CANONICAL_PAYLOAD_TYPE = "org.pipelineframework.orchestrator.TypedDurablePayload";
@@ -166,6 +169,15 @@ public final class RemoteExecutionClient {
 
     public SubmissionResult submit(String deploymentId, String idempotencyKey, byte[] envelopeJson)
         throws DeploymentException {
+        return submit(deploymentId, idempotencyKey, envelopeJson, REQUEST_TIMEOUT);
+    }
+
+    private SubmissionResult submit(
+        String deploymentId,
+        String idempotencyKey,
+        byte[] envelopeJson,
+        Duration requestTimeout
+    ) throws DeploymentException {
         String safeDeploymentId = requireDeploymentId(deploymentId);
         String key = idempotencyKey == null || idempotencyKey.isBlank()
             ? "tpf-cli-" + UUID.randomUUID()
@@ -174,7 +186,7 @@ public final class RemoteExecutionClient {
         String path = baseExecutionsPath() + "?deploymentId="
             + RemoteHttpTargetConfiguration.encodePathSegment(safeDeploymentId);
         HttpRequest request = HttpRequest.newBuilder(configuration.endpointUri(path))
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(requestTimeout)
             .header("Authorization", "Bearer " + bearer.token())
             .header("Idempotency-Key", key)
             .header("Content-Type", "application/json")
@@ -196,6 +208,11 @@ public final class RemoteExecutionClient {
     }
 
     public JsonNode status(String deploymentId, String executionId) throws DeploymentException {
+        return status(deploymentId, executionId, REQUEST_TIMEOUT);
+    }
+
+    private JsonNode status(String deploymentId, String executionId, Duration requestTimeout)
+        throws DeploymentException {
         String safeDeploymentId = requireDeploymentId(deploymentId);
         String safeExecutionId = requireExecutionId(executionId);
         Credential.Bearer bearer = RemoteHttpTarget.resolveBearer(credentials, configuration.credential());
@@ -203,7 +220,7 @@ public final class RemoteExecutionClient {
             + RemoteHttpTargetConfiguration.encodePathSegment(safeExecutionId)
             + "/status?deploymentId=" + RemoteHttpTargetConfiguration.encodePathSegment(safeDeploymentId);
         HttpRequest request = HttpRequest.newBuilder(configuration.endpointUri(path))
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(requestTimeout)
             .header("Authorization", "Bearer " + bearer.token())
             .header("Accept", "application/json")
             .GET()
@@ -212,6 +229,11 @@ public final class RemoteExecutionClient {
     }
 
     public JsonNode result(String deploymentId, String executionId) throws DeploymentException {
+        return result(deploymentId, executionId, REQUEST_TIMEOUT);
+    }
+
+    private JsonNode result(String deploymentId, String executionId, Duration requestTimeout)
+        throws DeploymentException {
         String safeDeploymentId = requireDeploymentId(deploymentId);
         String safeExecutionId = requireExecutionId(executionId);
         Credential.Bearer bearer = RemoteHttpTarget.resolveBearer(credentials, configuration.credential());
@@ -219,7 +241,7 @@ public final class RemoteExecutionClient {
             + RemoteHttpTargetConfiguration.encodePathSegment(safeExecutionId)
             + "/result?deploymentId=" + RemoteHttpTargetConfiguration.encodePathSegment(safeDeploymentId);
         HttpRequest request = HttpRequest.newBuilder(configuration.endpointUri(path))
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(requestTimeout)
             .header("Authorization", "Bearer " + bearer.token())
             .header("Accept", "application/json")
             .GET()
@@ -241,17 +263,19 @@ public final class RemoteExecutionClient {
         Duration effectiveTimeout = timeout == null || timeout.isNegative() || timeout.isZero()
             ? Duration.ofSeconds(120) : timeout;
 
-        SubmissionResult submitted = submit(safeDeploymentId, idempotencyKey, envelopeJson);
+        Instant deadline = wait ? clock.instant().plus(effectiveTimeout) : null;
+        Duration initialTimeout = wait ? remainingRequestTimeout(deadline, safeDeploymentId, "SUBMITTING") : REQUEST_TIMEOUT;
+        SubmissionResult submitted = submit(safeDeploymentId, idempotencyKey, envelopeJson, initialTimeout);
         String executionId = submitted.executionId();
         String currentStatus = submitted.status();
         if (!wait) {
             return new ExecutionOutcome(safeDeploymentId, submitted.clientKey(), executionId, currentStatus, null, null);
         }
 
-        Instant deadline = clock.instant().plus(effectiveTimeout);
         while (executionId.isBlank()) {
             sleepUntilOrTimeout(effectivePoll, deadline, safeDeploymentId, currentStatus);
-            SubmissionResult rechecked = submit(safeDeploymentId, submitted.clientKey(), envelopeJson);
+            Duration reqTimeout = remainingRequestTimeout(deadline, safeDeploymentId, currentStatus);
+            SubmissionResult rechecked = submit(safeDeploymentId, submitted.clientKey(), envelopeJson, reqTimeout);
             executionId = rechecked.executionId();
             if (!rechecked.status().isBlank()) {
                 currentStatus = rechecked.status();
@@ -259,7 +283,8 @@ public final class RemoteExecutionClient {
         }
 
         while (true) {
-            JsonNode statusBody = status(safeDeploymentId, executionId);
+            Duration reqTimeout = remainingRequestTimeout(deadline, executionId, currentStatus);
+            JsonNode statusBody = status(safeDeploymentId, executionId, reqTimeout);
             String observedStatus = extractStatus(statusBody);
             if (!observedStatus.isBlank()) {
                 currentStatus = observedStatus;
@@ -273,9 +298,21 @@ public final class RemoteExecutionClient {
         if (!"COMPLETED".equals(currentStatus)) {
             return new ExecutionOutcome(safeDeploymentId, submitted.clientKey(), executionId, currentStatus, null, null);
         }
-        JsonNode rawResult = result(safeDeploymentId, executionId);
+        Duration resultTimeout = remainingRequestTimeout(deadline, executionId, currentStatus);
+        JsonNode rawResult = result(safeDeploymentId, executionId, resultTimeout);
         JsonNode decoded = decodeCanonicalResult(rawResult);
         return new ExecutionOutcome(safeDeploymentId, submitted.clientKey(), executionId, currentStatus, decoded, rawResult);
+    }
+
+    private Duration remainingRequestTimeout(Instant deadline, String id, String lastStatus)
+        throws DeploymentException {
+        Duration remaining = Duration.between(clock.instant(), deadline);
+        if (remaining.isZero() || remaining.isNegative()) {
+            throw new DeploymentException(
+                DeploymentException.FailureClass.TARGET,
+                "Timed out waiting for remote execution " + id + " (last status: " + lastStatus + ")");
+        }
+        return remaining.compareTo(REQUEST_TIMEOUT) < 0 ? remaining : REQUEST_TIMEOUT;
     }
 
     private void sleepUntilOrTimeout(Duration pollInterval, Instant deadline, String id, String lastStatus)

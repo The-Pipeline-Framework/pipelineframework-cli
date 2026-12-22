@@ -149,6 +149,22 @@ class AuthCommandTest {
         assertEquals(2, missing.exit(), missing.output());
         assertTrue(missing.output().contains("--issuer") && missing.output().contains("--endpoint"), missing.output());
     }
+    @Test void loginSanitizesMalformedRemoteDiscoveryUriErrors() throws Exception {
+        try (var fixture = new DeviceFixture("success")) {
+            fixture.server.createContext("/.well-known/tpf-cli-auth", request -> {
+                String body = "{\"issuer\":\"https://bad host/oidc?token=secret-discovery-leak\",\"clientId\":\"client_public\"}";
+                request.getResponseHeaders().add("Content-Type", "application/json");
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                request.sendResponseHeaders(200, bytes.length);
+                request.getResponseBody().write(bytes);
+                request.close();
+            });
+            var failed = execute("auth", "login", "--endpoint", fixture.issuer,
+                "--credential-dir", temporary.resolve("creds-malformed").toString());
+            assertEquals(5, failed.exit(), failed.output());
+            assertFalse(failed.output().contains("secret-discovery-leak"), failed.output());
+        }
+    }
     private Result login(DeviceFixture fixture, String... trustedHosts) {
         var arguments=new java.util.ArrayList<>(java.util.List.of("auth","login","--issuer",fixture.issuer,
                 "--client-id","client_public", "--credential-dir",temporary.resolve("credentials").toString()));

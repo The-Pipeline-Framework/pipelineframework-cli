@@ -37,7 +37,7 @@ final class RemoteHttpTarget implements DeploymentTarget {
     private static final int MAX_ERROR_DETAIL_CHARS = 240;
     private static final Pattern BEARER_REDACTION = Pattern.compile("(?i)\\bBearer\\s+[^\\s,;\"']+");
     private static final Pattern QUERY_SECRET_REDACTION = Pattern.compile(
-        "(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|access_token|refresh_token|client_secret|token)=)[^&\\s\"']+");
+        "(?i)((?:[?&]|&amp;)(?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|access_token|refresh_token|client_secret|token)=)[^&\\s\"']+");
     static final String RELEASE_MEDIA_TYPE = "application/vnd.tpf.pipeline-release+json";
     static final String DEPLOYMENT_PATH = "/api/v1/organizations/%s/applications/%s/environments/%s/deployments";
     static final String RESUME_PATH = DEPLOYMENT_PATH + "/%s/resume";
@@ -395,7 +395,8 @@ final class RemoteHttpTarget implements DeploymentTarget {
         String contentType = response.headers().firstValue("Content-Type")
             .map(value -> value.toLowerCase(Locale.ROOT))
             .orElse("");
-        if (contentType.contains("text/html") || contentType.contains("application/octet-stream")) {
+        if (contentType.contains("text/html") || contentType.contains("xml")
+            || contentType.contains("application/octet-stream")) {
             return "";
         }
         int len = Math.min(body.length, MAX_ERROR_BODY_BYTES);
@@ -404,7 +405,8 @@ final class RemoteHttpTarget implements DeploymentTarget {
             return "";
         }
         String lower = raw.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("<!doctype") || lower.startsWith("<html") || lower.startsWith("<?xml")) {
+        if (lower.startsWith("<!doctype") || lower.startsWith("<html") || lower.startsWith("<?xml")
+            || (raw.startsWith("<") && raw.endsWith(">"))) {
             return "";
         }
         String extracted = raw;
@@ -463,26 +465,33 @@ final class RemoteHttpTarget implements DeploymentTarget {
                 }
             }
         }
-        StringBuilder normalized = new StringBuilder(Math.min(cleaned.length(), MAX_ERROR_DETAIL_CHARS + 3));
+        StringBuilder normalized = new StringBuilder(Math.min(cleaned.length(), MAX_ERROR_DETAIL_CHARS + 1));
         boolean lastSpace = false;
+        boolean truncated = false;
         for (int i = 0; i < cleaned.length(); i++) {
             char ch = cleaned.charAt(i);
             if (Character.isISOControl(ch) || Character.isWhitespace(ch)) {
                 if (!lastSpace && !normalized.isEmpty()) {
+                    if (normalized.length() >= MAX_ERROR_DETAIL_CHARS) {
+                        truncated = true;
+                        break;
+                    }
                     normalized.append(' ');
                     lastSpace = true;
                 }
             } else {
+                if (normalized.length() >= MAX_ERROR_DETAIL_CHARS) {
+                    truncated = true;
+                    break;
+                }
                 normalized.append(ch);
                 lastSpace = false;
             }
-            if (normalized.length() >= MAX_ERROR_DETAIL_CHARS) {
-                break;
-            }
         }
         String result = normalized.toString().trim();
-        if (cleaned.trim().length() > MAX_ERROR_DETAIL_CHARS && result.length() >= MAX_ERROR_DETAIL_CHARS - 1) {
-            result = result + "...";
+        if (truncated) {
+            int maxPrefix = Math.max(0, MAX_ERROR_DETAIL_CHARS - 3);
+            result = (result.length() > maxPrefix ? result.substring(0, maxPrefix).trim() : result) + "...";
         }
         return result;
     }
