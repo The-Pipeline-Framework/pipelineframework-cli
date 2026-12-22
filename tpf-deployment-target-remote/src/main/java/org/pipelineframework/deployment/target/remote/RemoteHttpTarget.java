@@ -7,11 +7,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.pipelineframework.deployment.api.DeploymentException;
 import org.pipelineframework.deployment.api.DeploymentPlan;
 import org.pipelineframework.deployment.api.DeploymentRequest;
@@ -30,6 +33,11 @@ import org.pipelineframework.deployment.release.VerifiedRelease;
 final class RemoteHttpTarget implements DeploymentTarget {
     private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private static final Duration MAX_REQUEST_TIMEOUT = Duration.ofSeconds(60);
+    private static final int MAX_ERROR_BODY_BYTES = 4096;
+    private static final int MAX_ERROR_DETAIL_CHARS = 240;
+    private static final Pattern BEARER_REDACTION = Pattern.compile("(?i)\\bBearer\\s+[^\\s,;\"']+");
+    private static final Pattern QUERY_SECRET_REDACTION = Pattern.compile(
+        "(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|access_token|refresh_token|client_secret|token)=)[^&\\s\"']+");
     static final String RELEASE_MEDIA_TYPE = "application/vnd.tpf.pipeline-release+json";
     static final String DEPLOYMENT_PATH = "/api/v1/organizations/%s/applications/%s/environments/%s/deployments";
     static final String RESUME_PATH = DEPLOYMENT_PATH + "/%s/resume";
@@ -110,7 +118,7 @@ final class RemoteHttpTarget implements DeploymentTarget {
             .header("X-TPF-Deployment-Mode", configuration.mode())
             .POST(HttpRequest.BodyPublishers.ofByteArray(plan.release().loaded().originalBytes()))
             .build();
-        JsonResponse response = sendJsonRequest(request, "deployment registration");
+        JsonResponse response = sendJsonRequest(request, "deployment registration", bearer.token());
         JsonNode body = response.body();
         String receivedDeploymentId = requiredText(body, "deploymentId");
         String status = requiredText(body, "status");
@@ -228,7 +236,7 @@ final class RemoteHttpTarget implements DeploymentTarget {
             .header("Accept", "application/json")
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
-        JsonNode body = sendJsonRequest(request, "deployment resume").body();
+        JsonNode body = sendJsonRequest(request, "deployment resume", bearer.token()).body();
         String returnedId = optionalText(body, "deploymentId");
         if (!returnedId.isBlank() && !returnedId.equals(deploymentId)) {
             throw new DeploymentException(
@@ -339,22 +347,29 @@ final class RemoteHttpTarget implements DeploymentTarget {
                 + " to reach ACTIVATED (last status: " + remoteStatus + ")");
     }
 
-    private JsonResponse sendJsonRequest(HttpRequest request, String operation) throws DeploymentException {
+    private JsonResponse sendJsonRequest(HttpRequest request, String operation, String... redactSecrets)
+        throws DeploymentException {
         try {
             HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            String detail = formatErrorDetail(response, redactSecrets);
             if (response.statusCode() == 401 || response.statusCode() == 403) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.AUTHENTICATION,
-                    "Remote target rejected deployment access; run tpf auth login or check the CI credential, organisation and deploy permission");
+                    withDetail(
+                        "Remote target rejected deployment access; run tpf auth login or check the CI credential, organisation and deploy permission",
+                        detail));
             }
             if (response.statusCode() == 409) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Remote target rejected " + operation + " with HTTP 409 (immutable Release or deployment conflict)");
+                    withDetail(
+                        "Remote target rejected " + operation + " with HTTP 409 (immutable Release or deployment conflict)",
+                        detail));
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new DeploymentException(
-                    DeploymentException.FailureClass.TARGET, "Remote target returned HTTP " + response.statusCode());
+                    DeploymentException.FailureClass.TARGET,
+                    withDetail("Remote target returned HTTP " + response.statusCode(), detail));
             }
             return new JsonResponse(response.statusCode(), JSON.readTree(response.body()));
         } catch (InterruptedException e) {
@@ -363,6 +378,113 @@ final class RemoteHttpTarget implements DeploymentTarget {
         } catch (IOException e) {
             throw new DeploymentException(DeploymentException.FailureClass.TARGET, "Remote request failed", e);
         }
+    }
+
+    static String withDetail(String baseMessage, String detail) {
+        return detail == null || detail.isBlank() ? baseMessage : baseMessage + " (" + detail + ")";
+    }
+
+    static String formatErrorDetail(HttpResponse<byte[]> response, String... redactSecrets) {
+        if (response == null) {
+            return "";
+        }
+        byte[] body = response.body();
+        if (body == null || body.length == 0) {
+            return "";
+        }
+        String contentType = response.headers().firstValue("Content-Type")
+            .map(value -> value.toLowerCase(Locale.ROOT))
+            .orElse("");
+        if (contentType.contains("text/html") || contentType.contains("application/octet-stream")) {
+            return "";
+        }
+        int len = Math.min(body.length, MAX_ERROR_BODY_BYTES);
+        String raw = new String(body, 0, len, StandardCharsets.UTF_8).trim();
+        if (raw.isEmpty()) {
+            return "";
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("<!doctype") || lower.startsWith("<html") || lower.startsWith("<?xml")) {
+            return "";
+        }
+        String extracted = raw;
+        if (contentType.contains("json") || raw.startsWith("{")) {
+            try {
+                JsonNode node = JSON.readTree(raw);
+                if (node != null && node.isObject()) {
+                    String error = optionalText(node, "error");
+                    String code = optionalText(node, "errorCode");
+                    String message = firstNonBlank(
+                        optionalText(node, "message"),
+                        optionalText(node, "reason"),
+                        optionalText(node, "detail"),
+                        optionalText(node, "error_description"),
+                        optionalText(node, "title"));
+                    if (!message.isBlank() && !code.isBlank() && !message.contains(code)) {
+                        extracted = code + ": " + message;
+                    } else if (!message.isBlank() && !error.isBlank() && !message.equalsIgnoreCase(error)) {
+                        extracted = error + ": " + message;
+                    } else if (!message.isBlank()) {
+                        extracted = message;
+                    } else if (!code.isBlank()) {
+                        extracted = code;
+                    } else if (!error.isBlank()) {
+                        extracted = error;
+                    } else {
+                        return "";
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to sanitized plain text below if body is not valid JSON.
+            }
+        }
+        return sanitizeErrorText(extracted, redactSecrets);
+    }
+
+    private static String firstNonBlank(String... candidates) {
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
+    static String sanitizeErrorText(String text, String... redactSecrets) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String cleaned = BEARER_REDACTION.matcher(text).replaceAll("Bearer [redacted]");
+        cleaned = QUERY_SECRET_REDACTION.matcher(cleaned).replaceAll("$1[redacted]");
+        if (redactSecrets != null) {
+            for (String secret : redactSecrets) {
+                if (secret != null && !secret.isBlank()) {
+                    cleaned = cleaned.replace(secret, "[redacted]");
+                }
+            }
+        }
+        StringBuilder normalized = new StringBuilder(Math.min(cleaned.length(), MAX_ERROR_DETAIL_CHARS + 3));
+        boolean lastSpace = false;
+        for (int i = 0; i < cleaned.length(); i++) {
+            char ch = cleaned.charAt(i);
+            if (Character.isISOControl(ch) || Character.isWhitespace(ch)) {
+                if (!lastSpace && !normalized.isEmpty()) {
+                    normalized.append(' ');
+                    lastSpace = true;
+                }
+            } else {
+                normalized.append(ch);
+                lastSpace = false;
+            }
+            if (normalized.length() >= MAX_ERROR_DETAIL_CHARS) {
+                break;
+            }
+        }
+        String result = normalized.toString().trim();
+        if (cleaned.trim().length() > MAX_ERROR_DETAIL_CHARS && result.length() >= MAX_ERROR_DETAIL_CHARS - 1) {
+            result = result + "...";
+        }
+        return result;
     }
 
     static Credential.Bearer resolveBearer(

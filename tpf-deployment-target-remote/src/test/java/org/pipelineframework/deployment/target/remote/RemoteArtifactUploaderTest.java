@@ -470,4 +470,37 @@ class RemoteArtifactUploaderTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void surfacesSanitizedPresignErrorDetailWithoutLeakingToken() throws Exception {
+        byte[] zipBytes = "presign-error-detail-bytes".getBytes(StandardCharsets.UTF_8);
+        Path archive = temporaryDirectory.resolve("worker-err.zip");
+        Files.write(archive, zipBytes);
+        String secretToken = "tpf_tok_presign_secret_403";
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/api/v1/organizations/acme/applications/orders/environments/staging/artifacts/presign", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = ("Cloud permission is required (" + secretToken + ")").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(403, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var uploader = new RemoteArtifactUploader(
+                new RemoteHttpTargetConfiguration(URI.create("http://127.0.0.1:" + port),
+                    "acme", "orders", "staging", "MANAGED", "env:TPF_REMOTE_TOKEN"),
+                ref -> Optional.of(new Credential.Bearer(secretToken)));
+            DeploymentException error = assertThrows(
+                DeploymentException.class, () -> uploader.upload("pvs-rest-worker", archive));
+            assertEquals(DeploymentException.FailureClass.AUTHENTICATION, error.failureClass());
+            assertTrue(error.getMessage().contains("Cloud permission is required"), error.getMessage());
+            assertFalse(error.getMessage().contains(secretToken), error.getMessage());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

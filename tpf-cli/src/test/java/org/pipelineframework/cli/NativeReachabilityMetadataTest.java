@@ -11,6 +11,15 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.pipelineframework.connector.polyglot.PolyglotConnectorProvider;
+import org.pipelineframework.orchestrator.composition.PipelineCompositionContinuation;
+import org.pipelineframework.orchestrator.composition.PipelineCompositionContinuationKind;
+import org.pipelineframework.orchestrator.composition.PipelineCompositionDefinition;
+import org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor;
+import org.pipelineframework.orchestrator.composition.PipelineCompositionNode;
+import org.pipelineframework.orchestrator.release.ImportedBlockCallableDescriptor;
+import org.pipelineframework.orchestrator.release.ImportedBlockOperationDescriptor;
+import org.pipelineframework.orchestrator.release.ImportedBlockRequirementDescriptor;
+import org.pipelineframework.orchestrator.release.ImportedPipelineDefinitionDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineContractDescriptor;
 import org.pipelineframework.orchestrator.release.PipelineReleaseDeployment;
 import org.pipelineframework.orchestrator.release.PipelineReleaseDescriptor;
@@ -19,12 +28,31 @@ class NativeReachabilityMetadataTest {
     @Test
     void registersCanonicalConstructorsForTheReleaseClosure() throws Exception {
         var metadata = metadata();
-        for (var record : List.of(PipelineContractDescriptor.class, PipelineReleaseDescriptor.class,
-            PipelineReleaseDeployment.class, PipelineReleaseDeployment.Entry.class,
-            PipelineReleaseDeployment.Binding.class, PipelineReleaseDeployment.Check.class)) {
+        for (var record : List.of(
+            PipelineContractDescriptor.class,
+            PipelineReleaseDescriptor.class,
+            PipelineReleaseDeployment.class,
+            PipelineReleaseDeployment.Entry.class,
+            PipelineReleaseDeployment.Binding.class,
+            PipelineReleaseDeployment.Check.class,
+            PipelineCompositionContinuation.class,
+            PipelineCompositionDefinition.class,
+            PipelineCompositionDescriptor.class,
+            PipelineCompositionNode.class,
+            ImportedBlockCallableDescriptor.class,
+            ImportedBlockOperationDescriptor.class,
+            ImportedBlockRequirementDescriptor.class,
+            ImportedPipelineDefinitionDescriptor.class)) {
             // PipelineContractDescriptor is constructor-only input metadata.
             assertRecordRegistration(metadata, record, record != PipelineContractDescriptor.class);
         }
+        var kindMethods = registration(metadata, PipelineCompositionContinuationKind.class.getName()).path("methods");
+        assertTrue(StreamSupport.stream(kindMethods.spliterator(), false)
+            .anyMatch(method -> "values".equals(method.path("name").asString())),
+            "Native metadata must register PipelineCompositionContinuationKind.values()");
+        assertTrue(StreamSupport.stream(kindMethods.spliterator(), false)
+            .anyMatch(method -> "valueOf".equals(method.path("name").asString())),
+            "Native metadata must register PipelineCompositionContinuationKind.valueOf(String)");
     }
 
     @Test
@@ -117,6 +145,19 @@ class NativeReachabilityMetadataTest {
             assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
                 .anyMatch(entry -> field.equals(entry.path("name").asString())),
                 "Native metadata must register DeployCommand." + field);
+        }
+        for (String field : List.of(
+            "environment", "deploymentId", "input", "inputFile", "contract", "raw", "credential", "idempotencyKey", "config", "wait",
+            "pollIntervalSeconds", "timeoutSeconds", "output", "spec"
+        )) {
+            assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.ExecuteCommand").path("fields").spliterator(), false)
+                .anyMatch(entry -> field.equals(entry.path("name").asString())),
+                "Native metadata must register ExecuteCommand." + field);
+        }
+        for (String field : List.of("environment", "endpoint", "config")) {
+            assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.AuthCommand$Login").path("fields").spliterator(), false)
+                .anyMatch(entry -> field.equals(entry.path("name").asString())),
+                "Native metadata must register AuthCommand$Login." + field);
         }
     }
 

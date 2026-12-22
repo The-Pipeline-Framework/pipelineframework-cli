@@ -104,6 +104,51 @@ class AuthCommandTest {
         assertEquals(5,result.exit());
         assertFalse(result.output().contains("secret-file-name"));
     }
+    @Test void loginDiscoversIssuerAndClientIdFromEndpointAndDeployConfig() throws Exception {
+        try (var fixture = new DeviceFixture("success", "https://login.example/activate")) {
+            fixture.server.createContext("/.well-known/tpf-cli-auth", request -> {
+                String body = "{\"issuer\":\"" + fixture.issuer
+                    + "\",\"clientId\":\"client_public\",\"verificationHosts\":[\"login.example\"]}";
+                request.getResponseHeaders().add("Content-Type", "application/json");
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                request.sendResponseHeaders(200, bytes.length);
+                request.getResponseBody().write(bytes);
+                request.close();
+            });
+            var viaEndpoint = execute("auth", "login", "--endpoint", fixture.issuer,
+                "--credential-dir", temporary.resolve("creds-endpoint").toString());
+            assertEquals(0, viaEndpoint.exit(), viaEndpoint.output());
+            assertTrue(Files.exists(temporary.resolve("creds-endpoint/remote.json")));
+
+            Path deployYaml = temporary.resolve("tpf-deploy.yaml");
+            Files.writeString(deployYaml, """
+                resolverProfiles:
+                  default:
+                    file: true
+                environments:
+                  staging:
+                    resolverProfile: default
+                    target:
+                      type: remote-http
+                      endpoint: %s
+                      organization: org_123
+                      application: allset
+                      environment: staging
+                      mode: MANAGED
+                      credential: remote
+                """.formatted(fixture.issuer));
+            var viaConfig = execute("auth", "login", "staging", "--config", deployYaml.toString(),
+                "--credential-dir", temporary.resolve("creds-config").toString());
+            assertEquals(0, viaConfig.exit(), viaConfig.output());
+            assertTrue(Files.exists(temporary.resolve("creds-config/remote.json")));
+        }
+    }
+    @Test void loginWithoutFlagsOrDiscoverableConfigExplainsUsageCleanly() {
+        var missing = execute("auth", "login", "--config", temporary.resolve("missing.yaml").toString(),
+            "--credential-dir", temporary.resolve("creds-none").toString());
+        assertEquals(2, missing.exit(), missing.output());
+        assertTrue(missing.output().contains("--issuer") && missing.output().contains("--endpoint"), missing.output());
+    }
     private Result login(DeviceFixture fixture, String... trustedHosts) {
         var arguments=new java.util.ArrayList<>(java.util.List.of("auth","login","--issuer",fixture.issuer,
                 "--client-id","client_public", "--credential-dir",temporary.resolve("credentials").toString()));
