@@ -75,7 +75,7 @@ class NativePolicyTest(unittest.TestCase):
 
     def test_latest_archives_have_no_tap_credentials_and_keep_all_gates(self):
         workflow=(ROOT/'.github/workflows/native-distribution.yml').read_text()
-        latest=workflow.split('\n  publish-latest:\n')[1].split('\n  install-latest:')[0]
+        latest=workflow.split('\n  publish-latest:\n')[1].split('\n  publish-latest-homebrew:')[0]
         self.assertIn("github.ref == 'refs/heads/main'",latest)
         self.assertIn("github.repository == 'The-Pipeline-Framework/pipelineframework-cli'",latest)
         self.assertIn("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",latest)
@@ -88,6 +88,112 @@ class NativePolicyTest(unittest.TestCase):
         self.assertNotIn('secrets.',latest)
         self.assertNotIn('tap-token',latest)
         self.assertIn("--tag latest --revision '${{ needs.identity.outputs.revision }}' --published",workflow)
+
+    def test_nightly_homebrew_publication_is_separate_scoped_and_gated(self):
+        workflow=(ROOT/'.github/workflows/native-distribution.yml').read_text()
+        nightly=workflow.split('\n  publish-latest-homebrew:\n')[1].split('\n  install-latest:')[0]
+        self.assertIn('needs: [identity, publish-latest]',nightly)
+        self.assertIn("github.ref == 'refs/heads/main'",nightly)
+        self.assertIn("github.repository == 'The-Pipeline-Framework/pipelineframework-cli'",nightly)
+        self.assertIn("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",nightly)
+        self.assertIn("endsWith(needs.identity.outputs.version, '-SNAPSHOT')",nightly)
+        self.assertIn('wait-native-compatibility.py',nightly)
+        self.assertIn('--latest --artifacts target/distributions',nightly)
+        self.assertIn('repositories: homebrew-tap',nightly)
+        self.assertIn('permission-contents: write',nightly)
+        self.assertIn('publish-homebrew-nightly.py',nightly)
+        self.assertIn('      contents: read\n',nightly)
+        self.assertNotIn('      contents: write',nightly)
+        install_latest=workflow.split('\n  install-latest:\n')[1].split('\n  install-candidate:')[0]
+        self.assertIn('needs: [identity, publish-latest, publish-latest-homebrew]',install_latest)
+        self.assertIn('--published --homebrew --formula-name tpf-nightly',install_latest)
+
+    def test_render_homebrew_nightly_validates_and_generates_ruby_formula(self):
+        render=load('render-homebrew-nightly')
+        revision='a'*40
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts=Path(directory)
+            for index,platform in enumerate(('osx-aarch_64','linux-x86_64','linux-aarch_64')):
+                sha=f'{index:064x}'
+                meta=dict(
+                    version='27.1.1-SNAPSHOT',
+                    revision=revision,
+                    platform=platform,
+                    sha256=sha,
+                    conformance=dict(passed=True,version='tpf 27.1.1-SNAPSHOT'),
+                )
+                (artifacts/f'tpf-27.1.1-SNAPSHOT-{platform}.json').write_text(json.dumps(meta))
+            formula,formula_version,resolved_rev=render.render_formula(
+                artifacts,version='27.1.1-SNAPSHOT',timestamp='20261222230000')
+            self.assertEqual('27.1.1-nightly.20261222230000.aaaaaaa',formula_version)
+            self.assertEqual(revision,resolved_rev)
+            self.assertIn('class TpfNightly < Formula',formula)
+            self.assertIn('conflicts_with "tpf"',formula)
+            self.assertIn('/releases/download/latest/tpf-27.1.1-SNAPSHOT-osx-aarch_64.zip',formula)
+            self.assertIn('assert_match "27.1.1-SNAPSHOT", output',formula)
+            out=artifacts/'out/tpf-nightly.rb';out.parent.mkdir();out.write_text(formula)
+            result=subprocess.run(
+                [shutil.which('python3'),str(ROOT/'scripts/check-homebrew.py'),str(out.parent),'--formula-name','tpf-nightly'],
+                text=True,capture_output=True)
+            self.assertEqual(0,result.returncode,result.stderr)
+
+    def test_render_homebrew_nightly_rejects_non_snapshot_or_mismatched_revisions(self):
+        render=load('render-homebrew-nightly')
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts=Path(directory)
+            with self.assertRaisesRegex(ValueError,'-SNAPSHOT'):
+                render.render_formula(artifacts,version='27.1.1',timestamp='20261222230000')
+            for idx,platform in enumerate(('osx-aarch_64','linux-x86_64','linux-aarch_64')):
+                rev=('a'*40) if idx < 2 else ('b'*40)
+                meta=dict(
+                    version='27.1.1-SNAPSHOT',revision=rev,platform=platform,sha256='0'*64,
+                    conformance=dict(passed=True,version='tpf 27.1.1-SNAPSHOT'))
+                (artifacts/f'tpf-27.1.1-SNAPSHOT-{platform}.json').write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError,'one source revision'):
+                render.render_formula(artifacts,version='27.1.1-SNAPSHOT',timestamp='20261222230000')
+
+    def test_publish_homebrew_nightly_is_path_locked_and_idempotent(self):
+        import base64
+        import urllib.error
+        publisher=load('publish-homebrew-nightly')
+        self.assertEqual('Formula/tpf-nightly.rb',publisher.TARGET_PATH)
+        valid_formula=(
+            'class TpfNightly < Formula\n'
+            '  version "27.1.1-nightly.20261222230000.aaaaaaa"\n'
+            '  conflicts_with "tpf", because: "both install a tpf binary"\n'
+            '  url "https://github.com/The-Pipeline-Framework/pipelineframework-cli/releases/download/latest/tpf-27.1.1-SNAPSHOT-osx-aarch_64.zip"\n'
+            'end\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'tpf-nightly.rb'
+            path.write_text('class Tpf < Formula\n  version "27.1.1"\nend\n')
+            with self.assertRaisesRegex(ValueError,'TpfNightly'):
+                publisher.publish_formula(path,'tok')
+
+            path.write_text(valid_formula)
+            encoded=base64.b64encode(valid_formula.encode()).decode()
+            with patch.object(publisher,'_api_request',return_value={'sha':'oldsha','content':encoded}) as api:
+                action,sha=publisher.publish_formula(path,'tok')
+                self.assertEqual(('unchanged','oldsha'), (action,sha))
+                self.assertEqual(1,api.call_count)
+
+            with patch.object(publisher,'_api_request',side_effect=[
+                urllib.error.HTTPError('url',404,'Not Found',{},None),
+                {'commit':{'sha':'newcommit'}},
+            ]) as api:
+                action,sha=publisher.publish_formula(path,'tok')
+                self.assertEqual(('created','newcommit'), (action,sha))
+                self.assertEqual('PUT',api.call_args_list[1].kwargs['method'])
+                self.assertTrue(api.call_args_list[1].args[0].endswith('/contents/Formula/tpf-nightly.rb'))
+                self.assertNotIn('sha',api.call_args_list[1].kwargs['body'])
+
+            with patch.object(publisher,'_api_request',side_effect=[
+                {'sha':'prevsha','content':base64.b64encode(b'old').decode()},
+                {'commit':{'sha':'updcommit'}},
+            ]) as api:
+                action,sha=publisher.publish_formula(path,'tok')
+                self.assertEqual(('updated','updcommit'), (action,sha))
+                self.assertEqual('prevsha',api.call_args_list[1].kwargs['body']['sha'])
 
     def test_publication_credentials_are_separate_from_builds(self):
         workflow=(ROOT/'.github/workflows/native-distribution.yml').read_text()

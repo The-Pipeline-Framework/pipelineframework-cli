@@ -102,11 +102,16 @@ conformance, candidate installation, owner verification and exact-source Compati
 checksummed archives keep their original version, commit and toolchain metadata; no release-like staging artifacts
 are published. Public archive installations are then exercised on all three platforms.
 
-Snapshots use only the CLI repository's `GITHUB_TOKEN`; Homebrew App provisioning does not block them. The standard
-JReleaser Homebrew packager excludes snapshots, so Homebrew stays a stable-release channel. `latest` is deliberately
-mutable: JReleaser replaces that snapshot prerelease on each passing nightly or manual main publication. Retries use the original
-artifacts, and stale runs cannot replace a newer main commit. Download and preserve the ZIP, metadata and checksum
-for repeatable CI; do not treat the moving URL as an immutable version.
+Snapshots publish the `latest` GitHub prerelease using only the CLI repository's `GITHUB_TOKEN`, so Homebrew App
+provisioning never blocks snapshot ZIP publication. The standard JReleaser Homebrew packager excludes snapshots, so
+`Formula/tpf.rb` stays strictly a stable-release channel. After `publish-latest` succeeds, a separate
+`publish-latest-homebrew` job mints a short-lived `tpf-homebrew-tap-app` token scoped only to `homebrew-tap` and updates
+`Formula/tpf-nightly.rb` with a monotonic `<base>-nightly.<utc-commit-ts>.<short-sha>` version and verified SHA-256
+digests (declaring `conflicts_with "tpf"`), leaving `Formula/tpf.rb` untouched. `install-latest` then exercises both
+direct `latest` archive downloads and `brew install The-Pipeline-Framework/tap/tpf-nightly` on all three platforms.
+`latest` is deliberately mutable: JReleaser replaces that snapshot prerelease on each passing nightly or manual main
+publication. Retries use the original artifacts, and stale runs cannot replace a newer main commit. Download and
+preserve the ZIP, metadata and checksum for repeatable CI; do not treat the moving URL as an immutable version.
 
 ### One-time Homebrew setup
 
