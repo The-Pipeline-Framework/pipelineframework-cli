@@ -312,20 +312,25 @@ public final class RemoteArtifactUploader {
             .build();
         try {
             HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            String detail = RemoteHttpTarget.formatErrorDetail(response, bearer.token());
             if (response.statusCode() == 401 || response.statusCode() == 403) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.AUTHENTICATION,
-                    "Remote target rejected artifact upload access; run tpf auth login or check the CI credential, organisation and deploy permission");
+                    RemoteHttpTarget.withDetail(
+                        "Remote target rejected artifact upload access; run tpf auth login or check the CI credential, organisation and deploy permission",
+                        detail));
             }
             if (response.statusCode() == 409) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Remote target rejected artifact presign with HTTP 409 (immutable artifact digest or size conflict)");
+                    RemoteHttpTarget.withDetail(
+                        "Remote target rejected artifact presign with HTTP 409 (immutable artifact digest or size conflict)",
+                        detail));
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new DeploymentException(
                     DeploymentException.FailureClass.TARGET,
-                    "Remote artifact presign returned HTTP " + response.statusCode());
+                    RemoteHttpTarget.withDetail("Remote artifact presign returned HTTP " + response.statusCode(), detail));
             }
             return JSON.readTree(response.body());
         } catch (InterruptedException e) {

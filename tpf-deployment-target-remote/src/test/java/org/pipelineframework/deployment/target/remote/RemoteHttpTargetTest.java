@@ -661,6 +661,94 @@ class RemoteHttpTargetTest {
         }
     }
 
+    @Test
+    void surfacesSanitizedErrorBodiesAndRedactsSecretsAndHtml() throws Exception {
+        String secretToken = "tpf_tok_secret_deploy_999";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/plain403/api/v1/organizations/example/applications/payments/environments/staging/deployments", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = ("Cloud permission is required for Bearer " + secretToken).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(403, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/json503/api/v1/organizations/example/applications/payments/environments/staging/deployments", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = "{\"errorCode\":\"BILLING_TIMEOUT\",\"message\":\"Billing standing authority is temporarily unavailable\"}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(503, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/html502/api/v1/organizations/example/applications/payments/environments/staging/deployments", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = "<html><body><h1>502 Bad Gateway</h1></body></html>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/html");
+            exchange.sendResponseHeaders(502, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var services = new DeploymentServices(ref -> Optional.of(new Credential.Bearer(secretToken)));
+            byte[] descriptorBytes = "{\"schemaVersion\":1}\n".getBytes(StandardCharsets.UTF_8);
+
+            RemoteHttpTarget t403 = new RemoteHttpTarget(configuration(URI.create("http://127.0.0.1:" + port + "/plain403")), services);
+            DeploymentException e403 = assertThrows(DeploymentException.class,
+                () -> t403.register(t403.plan(verified(descriptorBytes), new DeploymentRequest("staging", "k-403"))));
+            assertEquals(DeploymentException.FailureClass.AUTHENTICATION, e403.failureClass());
+            assertTrue(e403.getMessage().contains("Cloud permission is required"), e403.getMessage());
+            assertFalse(e403.getMessage().contains(secretToken), e403.getMessage());
+
+            RemoteHttpTarget t503 = new RemoteHttpTarget(configuration(URI.create("http://127.0.0.1:" + port + "/json503")), services);
+            DeploymentException e503 = assertThrows(DeploymentException.class,
+                () -> t503.register(t503.plan(verified(descriptorBytes), new DeploymentRequest("staging", "k-503"))));
+            assertTrue(e503.getMessage().contains("HTTP 503"), e503.getMessage());
+            assertTrue(e503.getMessage().contains("BILLING_TIMEOUT: Billing standing authority is temporarily unavailable"),
+                e503.getMessage());
+
+            RemoteHttpTarget t502 = new RemoteHttpTarget(configuration(URI.create("http://127.0.0.1:" + port + "/html502")), services);
+            DeploymentException e502 = assertThrows(DeploymentException.class,
+                () -> t502.register(t502.plan(verified(descriptorBytes), new DeploymentRequest("staging", "k-502"))));
+            assertEquals("Remote target returned HTTP 502", e502.getMessage());
+
+            // Declaration-free XML suppression, escaped &amp; secret redaction, and 240-char truncation cap
+            assertEquals("", RemoteHttpTarget.formatErrorDetail(fakeResponse(503, "application/xml",
+                "<Error><Message>Unavailable</Message></Error>")));
+            assertEquals("", RemoteHttpTarget.formatErrorDetail(fakeResponse(503, "text/plain",
+                "<Error><Message>Unavailable</Message></Error>")));
+            String ampRedacted = RemoteHttpTarget.sanitizeErrorText(
+                "failed at https://bucket.example/o?x=1&amp;X-Amz-Signature=super-secret-sig");
+            assertFalse(ampRedacted.contains("super-secret-sig"), ampRedacted);
+            String longInput = "a".repeat(241);
+            String truncated = RemoteHttpTarget.sanitizeErrorText(longInput);
+            assertEquals(240, truncated.length());
+            assertTrue(truncated.endsWith("..."));
+            assertEquals("a".repeat(240), RemoteHttpTarget.sanitizeErrorText("a".repeat(240)));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static java.net.http.HttpResponse<byte[]> fakeResponse(int status, String contentType, String body) {
+        var headers = java.net.http.HttpHeaders.of(
+            Map.of("Content-Type", List.of(contentType)), (k, v) -> true);
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        return new java.net.http.HttpResponse<>() {
+            @Override public int statusCode() { return status; }
+            @Override public java.net.http.HttpRequest request() { return null; }
+            @Override public Optional<java.net.http.HttpResponse<byte[]>> previousResponse() { return Optional.empty(); }
+            @Override public java.net.http.HttpHeaders headers() { return headers; }
+            @Override public byte[] body() { return bytes; }
+            @Override public Optional<javax.net.ssl.SSLSession> sslSession() { return Optional.empty(); }
+            @Override public URI uri() { return URI.create("http://127.0.0.1/"); }
+            @Override public HttpClient.Version version() { return HttpClient.Version.HTTP_1_1; }
+        };
+    }
+
     private static RemoteHttpTargetConfiguration configuration(URI endpoint) {
         return new RemoteHttpTargetConfiguration(
             endpoint, "example", "payments", "staging", "SELF_MANAGED", "remote");

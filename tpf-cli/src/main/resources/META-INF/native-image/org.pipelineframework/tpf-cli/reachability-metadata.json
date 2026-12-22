@@ -789,6 +789,15 @@
         },
         {
           "name": "verificationHosts"
+        },
+        {
+          "name": "environment"
+        },
+        {
+          "name": "endpoint"
+        },
+        {
+          "name": "config"
         }
       ],
       "methods": [
@@ -862,6 +871,63 @@
       "methods": [
         {
           "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.pipelineframework.cli.ExecuteCommand",
+      "fields": [
+        {
+          "name": "environment"
+        },
+        {
+          "name": "deploymentId"
+        },
+        {
+          "name": "input"
+        },
+        {
+          "name": "inputFile"
+        },
+        {
+          "name": "contract"
+        },
+        {
+          "name": "raw"
+        },
+        {
+          "name": "credential"
+        },
+        {
+          "name": "idempotencyKey"
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "wait"
+        },
+        {
+          "name": "pollIntervalSeconds"
+        },
+        {
+          "name": "timeoutSeconds"
+        },
+        {
+          "name": "output"
+        },
+        {
+          "name": "spec"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
+        {
+          "name": "call",
           "parameterTypes": []
         }
       ]
@@ -2105,31 +2171,406 @@
       ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuation"
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuation",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuationKind",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "nodeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "nextNodeId",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuationKind"
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionContinuationKind",
+      "methods": [
+        {
+          "name": "values",
+          "parameterTypes": []
+        },
+        {
+          "name": "valueOf",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDefinition"
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDefinition",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "definitionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "definitionFingerprint",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputContractId",
+          "parameterTypes": []
+        },
+        {
+          "name": "outputContractId",
+          "parameterTypes": []
+        },
+        {
+          "name": "nodes",
+          "parameterTypes": []
+        },
+        {
+          "name": "continuations",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor"
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "rootDefinitionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "definitions",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionNode"
+      "type": "org.pipelineframework.orchestrator.composition.PipelineCompositionNode",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "boolean"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "index",
+          "parameterTypes": []
+        },
+        {
+          "name": "nodeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputContractId",
+          "parameterTypes": []
+        },
+        {
+          "name": "outputContractId",
+          "parameterTypes": []
+        },
+        {
+          "name": "cardinality",
+          "parameterTypes": []
+        },
+        {
+          "name": "targetDefinitionId",
+          "parameterTypes": []
+        },
+        {
+          "name": "acceptedContractIds",
+          "parameterTypes": []
+        },
+        {
+          "name": "terminal",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.release.ImportedBlockCallableDescriptor"
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockCallableDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "int",
+            "java.lang.String",
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "sourceStep",
+          "parameterTypes": []
+        },
+        {
+          "name": "alias",
+          "parameterTypes": []
+        },
+        {
+          "name": "requirement",
+          "parameterTypes": []
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "binding",
+          "parameterTypes": []
+        },
+        {
+          "name": "provider",
+          "parameterTypes": []
+        },
+        {
+          "name": "providerVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "operation",
+          "parameterTypes": []
+        },
+        {
+          "name": "operationVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "inputType",
+          "parameterTypes": []
+        },
+        {
+          "name": "outputType",
+          "parameterTypes": []
+        },
+        {
+          "name": "trustedArguments",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandIdGenerator",
+          "parameterTypes": []
+        },
+        {
+          "name": "duplicatePolicy",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandPolicy",
+          "parameterTypes": []
+        },
+        {
+          "name": "connectorConfigurationDigest",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.release.ImportedBlockOperationDescriptor"
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockOperationDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "int"
+          ]
+        },
+        {
+          "name": "id",
+          "parameterTypes": []
+        },
+        {
+          "name": "version",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.release.ImportedBlockRequirementDescriptor"
+      "type": "org.pipelineframework.orchestrator.release.ImportedBlockRequirementDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "int",
+            "java.util.List",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "name",
+          "parameterTypes": []
+        },
+        {
+          "name": "kind",
+          "parameterTypes": []
+        },
+        {
+          "name": "binding",
+          "parameterTypes": []
+        },
+        {
+          "name": "provider",
+          "parameterTypes": []
+        },
+        {
+          "name": "providerVersion",
+          "parameterTypes": []
+        },
+        {
+          "name": "operations",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandIdGenerator",
+          "parameterTypes": []
+        },
+        {
+          "name": "duplicatePolicy",
+          "parameterTypes": []
+        },
+        {
+          "name": "commandPolicy",
+          "parameterTypes": []
+        },
+        {
+          "name": "connectorConfigurationDigest",
+          "parameterTypes": []
+        }
+      ]
     },
     {
-      "type": "org.pipelineframework.orchestrator.release.ImportedPipelineDefinitionDescriptor"
+      "type": "org.pipelineframework.orchestrator.release.ImportedPipelineDefinitionDescriptor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.List",
+            "java.util.List"
+          ]
+        },
+        {
+          "name": "qualifiedId",
+          "parameterTypes": []
+        },
+        {
+          "name": "logicalName",
+          "parameterTypes": []
+        },
+        {
+          "name": "namespace",
+          "parameterTypes": []
+        },
+        {
+          "name": "groupId",
+          "parameterTypes": []
+        },
+        {
+          "name": "artifactId",
+          "parameterTypes": []
+        },
+        {
+          "name": "version",
+          "parameterTypes": []
+        },
+        {
+          "name": "resource",
+          "parameterTypes": []
+        },
+        {
+          "name": "definitionFingerprint",
+          "parameterTypes": []
+        },
+        {
+          "name": "linkedDefinitionFingerprint",
+          "parameterTypes": []
+        },
+        {
+          "name": "resolvedRequirements",
+          "parameterTypes": []
+        },
+        {
+          "name": "resolvedCallables",
+          "parameterTypes": []
+        }
+      ]
     },
     {
       "type": "org.pipelineframework.orchestrator.release.PipelineContractDescriptor",

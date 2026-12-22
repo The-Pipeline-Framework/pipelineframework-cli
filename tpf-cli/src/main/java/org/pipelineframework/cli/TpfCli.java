@@ -15,6 +15,7 @@ import picocli.CommandLine.IVersionProvider;
         ReleaseCommand.class,
         ArtifactCommand.class,
         DeployCommand.class,
+        ExecuteCommand.class,
         AuthCommand.class,
         GenerateCommand.class,
         DevCommand.class
