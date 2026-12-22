@@ -95,7 +95,7 @@ jobs:
       - name: Render and validate nightly Homebrew formula
         if: endsWith(needs.identity.outputs.version, '-SNAPSHOT')
         run: |
-          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --output out/homebrew-nightly/tpf-nightly.rb
+          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --build-number '${{ github.run_number }}' --output out/homebrew-nightly/tpf-nightly.rb
           python3 scripts/check-homebrew.py out/homebrew-nightly --formula-name tpf-nightly
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
         with:
@@ -267,7 +267,7 @@ jobs:
         run: python3 scripts/check-native-release.py --latest --artifacts target/distributions
       - name: Render and validate nightly Homebrew formula
         run: |
-          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --output out/homebrew-nightly/tpf-nightly.rb
+          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --build-number '${{ github.run_number }}' --output out/homebrew-nightly/tpf-nightly.rb
           python3 scripts/check-homebrew.py out/homebrew-nightly --formula-name tpf-nightly
       - id: tap-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -283,7 +283,28 @@ jobs:
         run: python3 scripts/publish-homebrew-nightly.py --formula out/homebrew-nightly/tpf-nightly.rb
 
   install-latest:
-    needs: [identity, publish-latest, publish-latest-homebrew]
+    needs: [identity, publish-latest]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: osx-aarch_64
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download and exercise the public latest archive
+        run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published
+
+  install-latest-homebrew:
+    needs: [identity, publish-latest-homebrew]
     strategy:
       fail-fast: false
       matrix:
@@ -304,10 +325,8 @@ jobs:
         with:
           persist-credentials: false
       - run: sh scripts/setup-homebrew.sh
-      - name: Download and exercise the public latest archive and nightly Homebrew formula
-        run: |
-          python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published
-          python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published --homebrew --formula-name tpf-nightly
+      - name: Install and exercise the published nightly Homebrew formula
+        run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published --homebrew --formula-name tpf-nightly
 
   install-candidate:
     needs: [identity, prepare]

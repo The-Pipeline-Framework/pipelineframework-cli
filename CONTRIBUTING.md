@@ -103,12 +103,14 @@ checksummed archives keep their original version, commit and toolchain metadata;
 are published. Public archive installations are then exercised on all three platforms.
 
 Snapshots publish the `latest` GitHub prerelease using only the CLI repository's `GITHUB_TOKEN`, so Homebrew App
-provisioning never blocks snapshot ZIP publication. The standard JReleaser Homebrew packager excludes snapshots, so
-`Formula/tpf.rb` stays strictly a stable-release channel. After `publish-latest` succeeds, a separate
-`publish-latest-homebrew` job mints a short-lived `tpf-homebrew-tap-app` token scoped only to `homebrew-tap` and updates
-`Formula/tpf-nightly.rb` with a monotonic `<base>-nightly.<utc-commit-ts>.<short-sha>` version and verified SHA-256
-digests (declaring `conflicts_with "tpf"`), leaving `Formula/tpf.rb` untouched. `install-latest` then exercises both
-direct `latest` archive downloads and `brew install The-Pipeline-Framework/tap/tpf-nightly` on all three platforms.
+provisioning never blocks snapshot ZIP publication or `install-latest` direct archive verification. The standard
+JReleaser Homebrew packager excludes snapshots, so `Formula/tpf.rb` stays strictly a stable-release channel. After
+`publish-latest` succeeds, a separate `publish-latest-homebrew` job mints a short-lived `tpf-homebrew-tap-app` token
+scoped only to `homebrew-tap` and updates `Formula/tpf-nightly.rb` with a monotonic
+`<base>-nightly.<run-number>.<short-sha>` version (strictly increasing across rebuilds, including same-commit snapshot
+refreshes, and preserved when retrying a workflow run) and verified SHA-256 digests (declaring `conflicts_with "tpf"`),
+leaving `Formula/tpf.rb` untouched. A separate `install-latest-homebrew` job then exercises
+`brew install The-Pipeline-Framework/tap/tpf-nightly` on all three platforms independently of `install-latest`.
 `latest` is deliberately mutable: JReleaser replaces that snapshot prerelease on each passing nightly or manual main
 publication. Retries use the original artifacts, and stale runs cannot replace a newer main commit. Download and
 preserve the ZIP, metadata and checksum for repeatable CI; do not treat the moving URL as an immutable version.
@@ -143,8 +145,10 @@ gh secret set HOMEBREW_APP_PRIVATE_KEY --repo The-Pipeline-Framework/pipelinefra
   < "$TPF_TAP_APP_KEY_PATH"
 ```
 
-The key can instead be an environment secret in `native-release`. The workflow needs `vars.HOMEBREW_APP_ID` and
-`secrets.HOMEBREW_APP_PRIVATE_KEY`. Secret-name presence proves configuration, not that the PEM belongs to this App;
+Store `HOMEBREW_APP_ID` as a repository variable and `HOMEBREW_APP_PRIVATE_KEY` as a repository Actions secret on
+**pipelineframework-cli** (not exclusively inside `native-release`) so both stable `publish` (`v*` tags in
+`native-release`) and `publish-latest-homebrew` (`main` snapshots) can mint short-lived tap tokens. Secret-name
+presence proves configuration, not that the PEM belongs to this App;
 successful installation-token creation is the credential check. If the App ID is still the literal `<APP_ID>`,
 replace it with the discovered numeric ID. GitHub cannot return an existing private key; generate a replacement if
 it has been lost.

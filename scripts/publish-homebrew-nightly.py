@@ -13,7 +13,16 @@ TAP_REPOSITORY = "The-Pipeline-Framework/homebrew-tap"
 TAP_BRANCH = "main"
 TARGET_PATH = "Formula/tpf-nightly.rb"
 API_BASE = "https://api.github.com"
-NIGHTLY_VERSION = re.compile(r'^\s*version "(\d+\.\d+\.\d+-nightly\.\d{14}\.[0-9a-f]{7})"\s*$', re.MULTILINE)
+NIGHTLY_VERSION = re.compile(r'^\s*version "((\d+)\.(\d+)\.(\d+)-nightly\.([1-9]\d*)\.[0-9a-f]{7})"\s*$', re.MULTILINE)
+
+
+def parse_nightly_version(source):
+    match = NIGHTLY_VERSION.search(source)
+    if not match:
+        return None
+    full = match.group(1)
+    sort_key = (int(match.group(2)), int(match.group(3)), int(match.group(4)), int(match.group(5)))
+    return full, sort_key
 
 
 def validate_nightly_formula(source):
@@ -23,10 +32,10 @@ def validate_nightly_formula(source):
         raise ValueError('Refusing to publish: nightly formula must declare conflicts_with "tpf"')
     if "/releases/download/latest/" not in source:
         raise ValueError("Refusing to publish: nightly formula must reference the latest prerelease tag")
-    match = NIGHTLY_VERSION.search(source)
-    if not match:
+    parsed = parse_nightly_version(source)
+    if not parsed:
         raise ValueError("Refusing to publish: nightly formula must declare a monotonic nightly version")
-    return match.group(1)
+    return parsed
 
 
 def _api_request(url, token, method="GET", body=None):
@@ -51,7 +60,7 @@ def publish_formula(formula_path, token, api_base=API_BASE):
     if not token or not token.strip():
         raise ValueError("HOMEBREW_TAP_TOKEN must be set")
     source = Path(formula_path).read_text(encoding="utf-8")
-    formula_version = validate_nightly_formula(source)
+    formula_version, new_key = validate_nightly_formula(source)
     encoded = base64.b64encode(source.encode("utf-8")).decode("ascii")
 
     endpoint = f"{api_base}/repos/{TAP_REPOSITORY}/contents/{TARGET_PATH}"
@@ -62,6 +71,11 @@ def publish_formula(formula_path, token, api_base=API_BASE):
         if current_content == source:
             print(f"{TARGET_PATH} already up to date at {formula_version}")
             return "unchanged", current.get("sha")
+        existing_parsed = parse_nightly_version(current_content)
+        if existing_parsed and new_key < existing_parsed[1]:
+            raise ValueError(
+                f"Refusing to downgrade {TARGET_PATH} from {existing_parsed[0]} to {formula_version}"
+            )
         existing_sha = current["sha"]
     except urllib.error.HTTPError as error:
         code = error.code

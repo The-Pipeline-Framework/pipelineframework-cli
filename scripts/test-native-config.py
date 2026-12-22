@@ -99,14 +99,19 @@ class NativePolicyTest(unittest.TestCase):
         self.assertIn("endsWith(needs.identity.outputs.version, '-SNAPSHOT')",nightly)
         self.assertIn('wait-native-compatibility.py',nightly)
         self.assertIn('--latest --artifacts target/distributions',nightly)
+        self.assertIn("--build-number '${{ github.run_number }}'",nightly)
         self.assertIn('repositories: homebrew-tap',nightly)
         self.assertIn('permission-contents: write',nightly)
         self.assertIn('publish-homebrew-nightly.py',nightly)
         self.assertIn('      contents: read\n',nightly)
         self.assertNotIn('      contents: write',nightly)
-        install_latest=workflow.split('\n  install-latest:\n')[1].split('\n  install-candidate:')[0]
-        self.assertIn('needs: [identity, publish-latest, publish-latest-homebrew]',install_latest)
-        self.assertIn('--published --homebrew --formula-name tpf-nightly',install_latest)
+        install_latest=workflow.split('\n  install-latest:\n')[1].split('\n  install-latest-homebrew:')[0]
+        self.assertIn('needs: [identity, publish-latest]',install_latest)
+        self.assertNotIn('publish-latest-homebrew',install_latest)
+        self.assertNotIn('homebrew',install_latest)
+        install_nightly_brew=workflow.split('\n  install-latest-homebrew:\n')[1].split('\n  install-candidate:')[0]
+        self.assertIn('needs: [identity, publish-latest-homebrew]',install_nightly_brew)
+        self.assertIn('--published --homebrew --formula-name tpf-nightly',install_nightly_brew)
 
     def test_render_homebrew_nightly_validates_and_generates_ruby_formula(self):
         render=load('render-homebrew-nightly')
@@ -124,13 +129,16 @@ class NativePolicyTest(unittest.TestCase):
                 )
                 (artifacts/f'tpf-27.1.1-SNAPSHOT-{platform}.json').write_text(json.dumps(meta))
             formula,formula_version,resolved_rev=render.render_formula(
-                artifacts,version='27.1.1-SNAPSHOT',timestamp='20261222230000')
-            self.assertEqual('27.1.1-nightly.20261222230000.aaaaaaa',formula_version)
+                artifacts,build_number=142,version='27.1.1-SNAPSHOT')
+            self.assertEqual('27.1.1-nightly.142.aaaaaaa',formula_version)
             self.assertEqual(revision,resolved_rev)
             self.assertIn('class TpfNightly < Formula',formula)
             self.assertIn('conflicts_with "tpf"',formula)
             self.assertIn('/releases/download/latest/tpf-27.1.1-SNAPSHOT-osx-aarch_64.zip',formula)
             self.assertIn('assert_match "27.1.1-SNAPSHOT", output',formula)
+            # Rebuilt nightly of the same commit gets a higher build number so brew upgrade triggers.
+            _,next_version,_=render.render_formula(artifacts,build_number=143,version='27.1.1-SNAPSHOT')
+            self.assertEqual('27.1.1-nightly.143.aaaaaaa',next_version)
             out=artifacts/'out/tpf-nightly.rb';out.parent.mkdir();out.write_text(formula)
             result=subprocess.run(
                 [shutil.which('python3'),str(ROOT/'scripts/check-homebrew.py'),str(out.parent),'--formula-name','tpf-nightly'],
@@ -142,7 +150,9 @@ class NativePolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             artifacts=Path(directory)
             with self.assertRaisesRegex(ValueError,'-SNAPSHOT'):
-                render.render_formula(artifacts,version='27.1.1',timestamp='20261222230000')
+                render.render_formula(artifacts,build_number=142,version='27.1.1')
+            with self.assertRaisesRegex(ValueError,'positive integer'):
+                render.render_formula(artifacts,build_number=0,version='27.1.1-SNAPSHOT')
             for idx,platform in enumerate(('osx-aarch_64','linux-x86_64','linux-aarch_64')):
                 rev=('a'*40) if idx < 2 else ('b'*40)
                 meta=dict(
@@ -150,20 +160,21 @@ class NativePolicyTest(unittest.TestCase):
                     conformance=dict(passed=True,version='tpf 27.1.1-SNAPSHOT'))
                 (artifacts/f'tpf-27.1.1-SNAPSHOT-{platform}.json').write_text(json.dumps(meta))
             with self.assertRaisesRegex(ValueError,'one source revision'):
-                render.render_formula(artifacts,version='27.1.1-SNAPSHOT',timestamp='20261222230000')
+                render.render_formula(artifacts,build_number=142,version='27.1.1-SNAPSHOT')
 
-    def test_publish_homebrew_nightly_is_path_locked_and_idempotent(self):
+    def test_publish_homebrew_nightly_is_path_locked_monotonic_and_idempotent(self):
         import base64
         import urllib.error
         publisher=load('publish-homebrew-nightly')
         self.assertEqual('Formula/tpf-nightly.rb',publisher.TARGET_PATH)
         valid_formula=(
             'class TpfNightly < Formula\n'
-            '  version "27.1.1-nightly.20261222230000.aaaaaaa"\n'
+            '  version "27.1.1-nightly.142.aaaaaaa"\n'
             '  conflicts_with "tpf", because: "both install a tpf binary"\n'
             '  url "https://github.com/The-Pipeline-Framework/pipelineframework-cli/releases/download/latest/tpf-27.1.1-SNAPSHOT-osx-aarch_64.zip"\n'
             'end\n'
         )
+        higher_formula=valid_formula.replace('27.1.1-nightly.142.aaaaaaa','27.1.1-nightly.143.aaaaaaa')
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'tpf-nightly.rb'
             path.write_text('class Tpf < Formula\n  version "27.1.1"\nend\n')
@@ -177,6 +188,13 @@ class NativePolicyTest(unittest.TestCase):
                 self.assertEqual(('unchanged','oldsha'), (action,sha))
                 self.assertEqual(1,api.call_count)
 
+            with patch.object(publisher,'_api_request',return_value={
+                'sha':'highsha',
+                'content':base64.b64encode(higher_formula.encode()).decode(),
+            }):
+                with self.assertRaisesRegex(ValueError,'downgrade'):
+                    publisher.publish_formula(path,'tok')
+
             with patch.object(publisher,'_api_request',side_effect=[
                 urllib.error.HTTPError('url',404,'Not Found',{},None),
                 {'commit':{'sha':'newcommit'}},
@@ -187,8 +205,9 @@ class NativePolicyTest(unittest.TestCase):
                 self.assertTrue(api.call_args_list[1].args[0].endswith('/contents/Formula/tpf-nightly.rb'))
                 self.assertNotIn('sha',api.call_args_list[1].kwargs['body'])
 
+            path.write_text(higher_formula)
             with patch.object(publisher,'_api_request',side_effect=[
-                {'sha':'prevsha','content':base64.b64encode(b'old').decode()},
+                {'sha':'prevsha','content':encoded},
                 {'commit':{'sha':'updcommit'}},
             ]) as api:
                 action,sha=publisher.publish_formula(path,'tok')
