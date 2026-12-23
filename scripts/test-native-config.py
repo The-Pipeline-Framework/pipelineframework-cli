@@ -112,6 +112,38 @@ class NativePolicyTest(unittest.TestCase):
         self.assertIn('--published --homebrew --formula-name tpf-nightly',install_latest)
         self.assertNotIn('macos-15',workflow)
         self.assertIn('runner: macos-26',workflow)
+        build_job=workflow.split('\n  build:\n')[1].split('\n  prepare:')[0]
+        self.assertIn("if: runner.os == 'macOS'",build_job)
+        self.assertIn('--homebrew --single-platform --formula-name tpf',build_job)
+        self.assertIn('--homebrew --single-platform --formula-name tpf-nightly',build_job)
+        install_candidate=workflow.split('\n  install-candidate:\n')[1].split('\n  install-published:')[0]
+        self.assertNotIn('macos-26',install_candidate)
+        self.assertIn('ubuntu-24.04',install_candidate)
+        self.assertIn('ubuntu-24.04-arm',install_candidate)
+        install_published=workflow.split('\n  install-published:\n')[1]
+        self.assertIn('runner: macos-26',install_published)
+
+    def test_single_platform_formula_renders_valid_ruby_for_stable_and_nightly(self):
+        installer=load('test-native-installation')
+        for formula_name,version,expected_class in (
+            ('tpf','27.1.1-SNAPSHOT','class Tpf < Formula'),
+            ('tpf-nightly','27.1.1-SNAPSHOT','class TpfNightly < Formula'),
+            ('tpf','27.1.1','class Tpf < Formula'),
+        ):
+            with self.subTest(formula_name=formula_name,version=version), tempfile.TemporaryDirectory() as directory:
+                source=installer.render_single_platform_formula(
+                    formula_name,version,'file:///tmp/tpf.zip','0'*64)
+                self.assertIn(expected_class,source)
+                self.assertIn(f'assert_match "{version}", output',source)
+                self.assertNotIn('openjdk',source)
+                if formula_name == 'tpf-nightly':
+                    self.assertIn('conflicts_with "tpf"',source)
+                else:
+                    self.assertNotIn('conflicts_with',source)
+                formula=Path(directory)/f'{formula_name}.rb'
+                formula.write_text(source)
+                result=subprocess.run(['ruby','-c',str(formula)],text=True,capture_output=True)
+                self.assertEqual(0,result.returncode,result.stderr)
 
     def test_render_homebrew_nightly_validates_and_generates_ruby_formula(self):
         render=load('render-homebrew-nightly')

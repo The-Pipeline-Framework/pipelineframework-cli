@@ -72,6 +72,20 @@ jobs:
         run: python3 scripts/test-polyglot-native-sigkill.py --executable tpf-cli/target/tpf
       - name: Package the tested executable
         run: python3 scripts/package-native.py --executable tpf-cli/target/tpf --platform '${{ matrix.platform }}' --revision '${{ needs.identity.outputs.revision }}' --report target/native-conformance.json
+      - name: Exercise candidate macOS archive and Homebrew installation
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+        run: |
+          sh scripts/setup-homebrew.sh
+          python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}'
+          python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --homebrew --single-platform --formula-name tpf
+          case '${{ needs.identity.outputs.version }}' in
+            *-SNAPSHOT)
+              python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --homebrew --single-platform --formula-name tpf-nightly
+              ;;
+          esac
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-${{ matrix.platform }}
@@ -321,8 +335,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
-            platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
           - runner: ubuntu-24.04-arm
