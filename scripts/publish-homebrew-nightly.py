@@ -56,6 +56,18 @@ def _api_request(url, token, method="GET", body=None):
         return json.loads(response.read().decode("utf-8"))
 
 
+def _http_error_detail(error):
+    try:
+        raw = error.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw)
+        message = parsed.get("message")
+        if isinstance(message, str) and message.strip():
+            return f" ({message.strip()[:200]})"
+    except Exception:
+        pass
+    return ""
+
+
 def publish_formula(formula_path, token, api_base=API_BASE):
     if not token or not token.strip():
         raise ValueError("HOMEBREW_TAP_TOKEN must be set")
@@ -79,9 +91,10 @@ def publish_formula(formula_path, token, api_base=API_BASE):
         existing_sha = current["sha"]
     except urllib.error.HTTPError as error:
         code = error.code
+        detail = _http_error_detail(error)
         error.close()
         if code != 404:
-            raise SystemExit(f"Failed to read {TARGET_PATH} from {TAP_REPOSITORY}: HTTP {code}") from error
+            raise SystemExit(f"Failed to read {TARGET_PATH} from {TAP_REPOSITORY}: HTTP {code}{detail}") from error
 
     payload = {
         "message": f"Update tpf-nightly to {formula_version}",
@@ -95,8 +108,9 @@ def publish_formula(formula_path, token, api_base=API_BASE):
         result = _api_request(endpoint, token, method="PUT", body=payload)
     except urllib.error.HTTPError as error:
         code = error.code
+        detail = _http_error_detail(error)
         error.close()
-        raise SystemExit(f"Failed to update {TARGET_PATH} in {TAP_REPOSITORY}: HTTP {code}") from error
+        raise SystemExit(f"Failed to update {TARGET_PATH} in {TAP_REPOSITORY}: HTTP {code}{detail}") from error
 
     commit_sha = (result.get("commit") or {}).get("sha", "")
     action = "updated" if existing_sha is not None else "created"

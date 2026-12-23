@@ -114,12 +114,12 @@ class NativePolicyTest(unittest.TestCase):
         self.assertIn('runner: macos-26',workflow)
         build_job=workflow.split('\n  build:\n')[1].split('\n  prepare:')[0]
         self.assertIn("if: runner.os == 'macOS'",build_job)
-        self.assertIn('--homebrew --single-platform --formula-name tpf',build_job)
-        self.assertIn('--homebrew --single-platform --formula-name tpf-nightly',build_job)
+        self.assertIn('--homebrew --single-platform --formula-name tpf\n',build_job)
+        self.assertIn('--homebrew --single-platform --formula-name tpf-nightly\n',build_job)
         install_candidate=workflow.split('\n  install-candidate:\n')[1].split('\n  install-published:')[0]
         self.assertNotIn('macos-26',install_candidate)
-        self.assertIn('ubuntu-24.04',install_candidate)
-        self.assertIn('ubuntu-24.04-arm',install_candidate)
+        self.assertIn('runner: ubuntu-24.04\n',install_candidate)
+        self.assertIn('runner: ubuntu-24.04-arm\n',install_candidate)
         install_published=workflow.split('\n  install-published:\n')[1]
         self.assertIn('runner: macos-26',install_published)
 
