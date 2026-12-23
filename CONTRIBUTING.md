@@ -198,7 +198,10 @@ owner and exact-source Compatibility Set checks. Create the matching `v<version>
 whose version differs from the root POM, or whose source is outside main, fails before publication.
 
 All three platforms must pass JVM and native conformance, extracted-archive tests, generated Homebrew formula tests,
-and installation tests before publishing. JReleaser uses the already-tested archives. Published assets and the real
+and installation tests before publishing. To avoid queuing for a second macOS runner during candidate verification,
+the `build` job runs macOS archive and local Homebrew installation checks inline before releasing the macOS runner,
+while `prepare` validates all three platforms in the generated multi-platform formulae and `install-candidate` exercises
+them on both Linux architectures. JReleaser uses the already-tested archives. Published assets and the real
 Homebrew installation are exercised afterward on all three platforms. Release success requires those final checks.
 The macOS binary is unsigned initially; Apple Developer signing/notarization is a later distribution change.
 
