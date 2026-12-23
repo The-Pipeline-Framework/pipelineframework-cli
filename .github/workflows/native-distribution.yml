@@ -34,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -63,6 +63,8 @@ jobs:
       - name: Conformance on Java 25
         run: python3 scripts/test-container-workflow.py --java "$JAVA_HOME/bin/java" --java-jar "tpf-cli/target/tpf-cli-${{ needs.identity.outputs.version }}-all.jar" --report target/jvm-conformance.json
       - name: Compile native executable without JVM fallback
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
         run: ./mvnw -B -pl tpf-cli package native:compile-no-fork -DskipTests --no-transfer-progress -Dmaven.repo.local="$PWD/.m2/repository"
       - name: Conformance without Java or Docker
         run: python3 scripts/test-container-workflow.py --executable tpf-cli/target/tpf --report target/native-conformance.json
@@ -92,6 +94,11 @@ jobs:
           path: target/distributions
       - name: Require exact tested artifact identities
         run: python3 scripts/check-native-release.py --artifacts target/distributions
+      - name: Render and validate nightly Homebrew formula
+        if: endsWith(needs.identity.outputs.version, '-SNAPSHOT')
+        run: |
+          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --build-number '${{ github.run_number }}' --output out/homebrew-nightly/tpf-nightly.rb
+          python3 scripts/check-homebrew.py out/homebrew-nightly --formula-name tpf-nightly
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
         with:
           distribution: temurin
@@ -114,6 +121,12 @@ jobs:
           path: |
             out/jreleaser/prepare/**/tpf.rb
             target/distributions/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: endsWith(needs.identity.outputs.version, '-SNAPSHOT')
+        with:
+          name: prepared-homebrew-nightly
+          path: out/homebrew-nightly/tpf-nightly.rb
           if-no-files-found: error
   publish:
     needs: [identity, build, prepare, install-candidate]
@@ -224,13 +237,61 @@ jobs:
           name: native-latest-report
           path: out/jreleaser/output.properties
 
-  install-latest:
+  publish-latest-homebrew:
     needs: [identity, publish-latest]
+    if: github.repository == 'The-Pipeline-Framework/pipelineframework-cli' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && endsWith(needs.identity.outputs.version, '-SNAPSHOT')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require package App prerequisites
+        env:
+          APP_ID: ${{ vars.HOMEBREW_APP_ID }}
+          APP_KEY: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+        run: test -n "$APP_ID" && test -n "$APP_KEY"
+      - name: Require exact-source compatibility result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait-native-compatibility.py '${{ needs.identity.outputs.revision }}'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: target/distributions
+      - name: Reject stale main runs and require tested snapshot identities
+        run: python3 scripts/check-native-release.py --latest --artifacts target/distributions
+      - name: Render and validate nightly Homebrew formula
+        run: |
+          python3 scripts/render-homebrew-nightly.py --artifacts target/distributions --build-number '${{ github.run_number }}' --output out/homebrew-nightly/tpf-nightly.rb
+          python3 scripts/check-homebrew.py out/homebrew-nightly --formula-name tpf-nightly
+      - id: tap-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.HOMEBREW_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: The-Pipeline-Framework
+          repositories: homebrew-tap
+          permission-contents: write
+      - name: Publish nightly Homebrew formula
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
+        run: python3 scripts/publish-homebrew-nightly.py --formula out/homebrew-nightly/tpf-nightly.rb
+
+  install-latest:
+    needs: [identity, publish-latest, publish-latest-homebrew]
+    if: always() && needs.publish-latest.result == 'success'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -238,12 +299,21 @@ jobs:
             platform: linux-aarch_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Download and exercise the public latest archive
         run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published
+      - name: Prepare Homebrew for nightly formula check
+        if: needs.publish-latest-homebrew.result == 'success'
+        run: sh scripts/setup-homebrew.sh
+      - name: Install and exercise the published nightly Homebrew formula
+        if: needs.publish-latest-homebrew.result == 'success'
+        run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published --homebrew --formula-name tpf-nightly
 
   install-candidate:
     needs: [identity, prepare]
@@ -251,7 +321,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -269,6 +339,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: prepared-homebrew
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: endsWith(needs.identity.outputs.version, '-SNAPSHOT')
+        with:
+          name: prepared-homebrew-nightly
+          path: out/homebrew-nightly
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
         with:
           distribution: temurin
@@ -280,6 +355,11 @@ jobs:
           FORMULA=$(python3 scripts/check-homebrew.py out/jreleaser | tail -1)
           python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version "$VERSION"
           python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version "$VERSION" --homebrew --formula "$FORMULA"
+      - name: Install and exercise candidate nightly Homebrew formula
+        if: endsWith(needs.identity.outputs.version, '-SNAPSHOT')
+        run: |
+          NIGHTLY_FORMULA=$(python3 scripts/check-homebrew.py out/homebrew-nightly --formula-name tpf-nightly | tail -1)
+          python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --homebrew --formula-name tpf-nightly --formula "$NIGHTLY_FORMULA"
 
   install-published:
     needs: [identity, publish]
@@ -287,7 +367,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64

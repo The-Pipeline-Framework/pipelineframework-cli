@@ -15,10 +15,18 @@ brew install The-Pipeline-Framework/tap/tpf
 tpf --version
 ```
 
-For a development snapshot, download your platform's checksummed ZIP from the
+For a development snapshot (nightly unstable channel), install the separate `tpf-nightly` Homebrew formula
+(which conflicts with stable `tpf` and tracks the [`latest` prerelease](https://github.com/The-Pipeline-Framework/pipelineframework-cli/releases/tag/latest)):
+
+```sh
+brew install The-Pipeline-Framework/tap/tpf-nightly
+tpf --version
+```
+
+Or download your platform's checksummed ZIP directly from the
 [`latest` prerelease](https://github.com/The-Pipeline-Framework/pipelineframework-cli/releases/tag/latest).
-Snapshots retain a version such as `26.11.1-SNAPSHOT`. The nightly channel is separate from stable releases and does
-not update the stable Homebrew formula.
+Snapshots retain a version such as `27.1.1-SNAPSHOT`. The nightly channel is separate from stable releases and does
+not update the stable `tpf` Homebrew formula.
 
 Follow [Install the TPF CLI](https://pipelineframework.org/deploy/cli-installation) for archive installation,
 upgrades, platform limits and the secondary Docker/Podman option. macOS archives are initially unsigned.
