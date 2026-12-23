@@ -109,8 +109,9 @@ JReleaser Homebrew packager excludes snapshots, so `Formula/tpf.rb` stays strict
 scoped only to `homebrew-tap` and updates `Formula/tpf-nightly.rb` with a monotonic
 `<base>-nightly.<run-number>.<short-sha>` version (strictly increasing across rebuilds, including same-commit snapshot
 refreshes, and preserved when retrying a workflow run) and verified SHA-256 digests (declaring `conflicts_with "tpf"`),
-leaving `Formula/tpf.rb` untouched. A separate `install-latest-homebrew` job then exercises
-`brew install The-Pipeline-Framework/tap/tpf-nightly` on all three platforms independently of `install-latest`.
+leaving `Formula/tpf.rb` untouched. `install-latest` then always exercises direct `latest` archive downloads when
+`publish-latest` succeeds (even if `publish-latest-homebrew` fails) and additionally exercises
+`brew install The-Pipeline-Framework/tap/tpf-nightly` on the same runner when `publish-latest-homebrew` succeeds.
 `latest` is deliberately mutable: JReleaser replaces that snapshot prerelease on each passing nightly or manual main
 publication. Retries use the original artifacts, and stale runs cannot replace a newer main commit. Download and
 preserve the ZIP, metadata and checksum for repeatable CI; do not treat the moving URL as an immutable version.

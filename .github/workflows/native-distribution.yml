@@ -34,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -63,6 +63,8 @@ jobs:
       - name: Conformance on Java 25
         run: python3 scripts/test-container-workflow.py --java "$JAVA_HOME/bin/java" --java-jar "tpf-cli/target/tpf-cli-${{ needs.identity.outputs.version }}-all.jar" --report target/jvm-conformance.json
       - name: Compile native executable without JVM fallback
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
         run: ./mvnw -B -pl tpf-cli package native:compile-no-fork -DskipTests --no-transfer-progress -Dmaven.repo.local="$PWD/.m2/repository"
       - name: Conformance without Java or Docker
         run: python3 scripts/test-container-workflow.py --executable tpf-cli/target/tpf --report target/native-conformance.json
@@ -283,33 +285,13 @@ jobs:
         run: python3 scripts/publish-homebrew-nightly.py --formula out/homebrew-nightly/tpf-nightly.rb
 
   install-latest:
-    needs: [identity, publish-latest]
+    needs: [identity, publish-latest, publish-latest-homebrew]
+    if: always() && needs.publish-latest.result == 'success'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            platform: osx-aarch_64
-          - runner: ubuntu-24.04
-            platform: linux-x86_64
-          - runner: ubuntu-24.04-arm
-            platform: linux-aarch_64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Download and exercise the public latest archive
-        run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published
-
-  install-latest-homebrew:
-    needs: [identity, publish-latest-homebrew]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -324,8 +306,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: sh scripts/setup-homebrew.sh
+      - name: Download and exercise the public latest archive
+        run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published
+      - name: Prepare Homebrew for nightly formula check
+        if: needs.publish-latest-homebrew.result == 'success'
+        run: sh scripts/setup-homebrew.sh
       - name: Install and exercise the published nightly Homebrew formula
+        if: needs.publish-latest-homebrew.result == 'success'
         run: python3 scripts/test-native-installation.py --platform '${{ matrix.platform }}' --version '${{ needs.identity.outputs.version }}' --tag latest --revision '${{ needs.identity.outputs.revision }}' --published --homebrew --formula-name tpf-nightly
 
   install-candidate:
@@ -334,7 +321,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64
@@ -380,7 +367,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: osx-aarch_64
           - runner: ubuntu-24.04
             platform: linux-x86_64

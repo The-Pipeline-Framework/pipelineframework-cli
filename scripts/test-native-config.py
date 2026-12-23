@@ -105,13 +105,13 @@ class NativePolicyTest(unittest.TestCase):
         self.assertIn('publish-homebrew-nightly.py',nightly)
         self.assertIn('      contents: read\n',nightly)
         self.assertNotIn('      contents: write',nightly)
-        install_latest=workflow.split('\n  install-latest:\n')[1].split('\n  install-latest-homebrew:')[0]
-        self.assertIn('needs: [identity, publish-latest]',install_latest)
-        self.assertNotIn('publish-latest-homebrew',install_latest)
-        self.assertNotIn('homebrew',install_latest)
-        install_nightly_brew=workflow.split('\n  install-latest-homebrew:\n')[1].split('\n  install-candidate:')[0]
-        self.assertIn('needs: [identity, publish-latest-homebrew]',install_nightly_brew)
-        self.assertIn('--published --homebrew --formula-name tpf-nightly',install_nightly_brew)
+        install_latest=workflow.split('\n  install-latest:\n')[1].split('\n  install-candidate:')[0]
+        self.assertIn('needs: [identity, publish-latest, publish-latest-homebrew]',install_latest)
+        self.assertIn("if: always() && needs.publish-latest.result == 'success'",install_latest)
+        self.assertIn("if: needs.publish-latest-homebrew.result == 'success'",install_latest)
+        self.assertIn('--published --homebrew --formula-name tpf-nightly',install_latest)
+        self.assertNotIn('macos-15',workflow)
+        self.assertIn('runner: macos-26',workflow)
 
     def test_render_homebrew_nightly_validates_and_generates_ruby_formula(self):
         render=load('render-homebrew-nightly')
