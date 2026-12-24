@@ -90,6 +90,14 @@ class NativeReachabilityMetadataTest {
         assertTrue(StreamSupport.stream(mixin.path("methods").spliterator(), false)
             .anyMatch(method -> "deployment".equals(method.path("name").asString())
                 && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()));
+        var contractMixin = registration(metadata(),
+            "org.pipelineframework.config.pipeline.PipelineJson$PipelineContractDescriptorMixin");
+        for (String accessor : List.of("placement", "inboundEvent")) {
+            assertTrue(StreamSupport.stream(contractMixin.path("methods").spliterator(), false)
+                .anyMatch(method -> accessor.equals(method.path("name").asString())
+                    && method.path("parameterTypes").isArray() && method.path("parameterTypes").isEmpty()),
+                "Native metadata must register PipelineContractDescriptorMixin." + accessor + "()");
+        }
     }
 
     @Test
