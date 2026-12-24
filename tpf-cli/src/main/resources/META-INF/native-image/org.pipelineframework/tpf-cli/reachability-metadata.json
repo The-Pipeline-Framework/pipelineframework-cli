@@ -1400,6 +1400,10 @@
         {
           "name": "placement",
           "parameterTypes": []
+        },
+        {
+          "name": "inboundEvent",
+          "parameterTypes": []
         }
       ]
     },
@@ -2642,6 +2646,31 @@
             "java.util.List",
             "java.util.Map",
             "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "boolean",
+            "java.lang.String",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.PipelineBundleCapabilities",
+            "java.util.Map",
+            "java.lang.String",
+            "org.pipelineframework.orchestrator.composition.PipelineCompositionDescriptor",
+            "java.util.List",
+            "java.util.List",
+            "java.util.List",
+            "java.util.Map",
+            "org.pipelineframework.orchestrator.release.PipelinePlacementDescriptor",
+            "java.util.Map"
           ]
         }
       ]
