@@ -151,6 +151,7 @@ final class DeployCommand implements Callable<Integer> {
             RemoteWorkerReleaseBuilder.PreparedRemoteWorker prepared = new RemoteWorkerReleaseBuilder().prepare(
                 new RemoteWorkerReleaseBuilder.BuildOptions(
                     stagedWorker, release, contract, releaseVersion, artifactId, entryId, entryClass, originalWorker));
+            WorkerEnvUsageDiagnostics.warnIfSystemGetenvUsed(originalWorker, spec.commandLine().getErr());
 
             // 2. Upload the validated worker snapshot via presigned intake.
             RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
