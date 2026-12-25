@@ -46,6 +46,7 @@ final class ReleasePrepareCommand implements Callable<Integer> {
                 carrierId, metadata, descriptor.getParent());
             producer.write(descriptor, producer.produce(new ReleaseProductionRequest(
                 compiledContract, version, carrierId, metadata, artifacts, true)));
+            WorkerEnvUsageDiagnostics.warnIfSystemGetenvUsed(worker, spec.commandLine().getErr());
             spec.commandLine().getOut().println(descriptor);
             return 0;
         } catch (IllegalArgumentException | IllegalStateException e) {
