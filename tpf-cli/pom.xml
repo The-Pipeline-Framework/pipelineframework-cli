@@ -3,6 +3,9 @@
   <parent><groupId>org.pipelineframework</groupId><artifactId>pipelineframework-cli-parent</artifactId><version>27.1.1-SNAPSHOT</version></parent>
   <artifactId>tpf-cli</artifactId>
   <name>tpf-cli</name>
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+  </properties>
   <dependencies>
     <dependency><groupId>org.pipelineframework</groupId><artifactId>pipelineframework-release-producer</artifactId><version>${tpf.runtime.version}</version></dependency>
     <dependency><groupId>org.pipelineframework</groupId><artifactId>pipelineframework-compiler</artifactId><version>${tpf.compiler.version}</version></dependency>
