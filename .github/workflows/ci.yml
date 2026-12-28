@@ -28,9 +28,35 @@ jobs:
           python3 scripts/test-container-config.py
       - name: Verify canonical reactor
         run: ./mvnw -B clean verify --no-transfer-progress -Dmaven.repo.local="$GITHUB_WORKSPACE/.m2/repository"
+      - name: Verify shared deployment libraries emit Java 21 bytecode (65) and tpf-cli emits Java 25 (69)
+        run: |
+          for m in tpf-deployment-api tpf-deployment-core tpf-deployment-target-local tpf-deployment-target-remote; do
+            cls=$(find "$m/target/classes" -name '*.class' | head -n 1)
+            major=$(javap -v "$cls" | awk '/major version:/ {print $3; exit}')
+            test "$major" = "65" || { echo "Expected Java 21 bytecode (65) for $m, got $major" >&2; exit 1; }
+          done
+          cli_cls=$(find tpf-cli/target/classes -name '*.class' | head -n 1)
+          cli_major=$(javap -v "$cli_cls" | awk '/major version:/ {print $3; exit}')
+          test "$cli_major" = "69" || { echo "Expected Java 25 bytecode (69) for tpf-cli, got $cli_major" >&2; exit 1; }
       - name: Verify container distribution without publication credentials
         run: |
           python3 scripts/container-metadata.py --revision "$(git rev-parse HEAD)" --output container-publication.json
           VERSION=$(python3 -c 'import json; print(json.load(open("container-publication.json"))["version"])')
           docker build --build-arg VERSION="$VERSION" --build-arg REVISION="$(git rev-parse HEAD)" -t tpf-tested .
           python3 scripts/test-container-workflow.py --image tpf-tested
+
+  verify-java21-shared-libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-path: ${{ github.workspace }}/.m2/repository
+      - name: Verify shared deployment libraries on OpenJDK 21
+        run: ./mvnw -B test -pl tpf-deployment-api,tpf-deployment-core,tpf-deployment-target-local,tpf-deployment-target-remote --no-transfer-progress -Dmaven.repo.local="$GITHUB_WORKSPACE/.m2/repository"

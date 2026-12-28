@@ -42,7 +42,7 @@
     <properties>
         <tpf.cli.attachDistribution>true</tpf.cli.attachDistribution>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <maven.compiler.release>25</maven.compiler.release>
+        <maven.compiler.release>21</maven.compiler.release>
         <tpf.runtime.version>27.1.1-SNAPSHOT</tpf.runtime.version>
         <tpf.compiler.version>27.1.1-SNAPSHOT</tpf.compiler.version>
         <tpf.connectors.version>27.1.1-SNAPSHOT</tpf.connectors.version>
