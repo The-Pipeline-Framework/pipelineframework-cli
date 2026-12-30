@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -37,11 +38,15 @@ import org.pipelineframework.orchestrator.release.PipelineReleasePackageVerifier
  * targeting {@value PipelineReleaseDeployment#PROFILE_AWS_DURABLE_NODEJS22_POLYGLOT_HOST_V1}.
  */
 final class PolyglotNodejs22ReleaseBuilder {
-    static final long DETERMINISTIC_ZIP_TIMESTAMP_MS = 318_211_200_000L; // 1980-02-01T00:00:00Z
     static final String PRIMARY_HANDLER = "index.handler";
     static final String CONNECTOR_HANDLER = "connector.handler";
     static final String READ_QUERY_HANDLER = "read.handler";
     static final String DEFAULT_ARTIFACT_ID = "ts-worker-zip";
+    private static final LocalDateTime DETERMINISTIC_ZIP_LOCAL_TIME = LocalDateTime.of(1980, 2, 1, 0, 0, 0);
+    private static final long MAX_COMPRESSED_ZIP_BYTES = 50L * 1024L * 1024L;
+    private static final long MAX_UNCOMPRESSED_ZIP_BYTES = 250L * 1024L * 1024L;
+    private static final int MAX_ESBUILD_LOG_BYTES = 1024 * 1024;
+    private static final long ESBUILD_TIMEOUT_SECONDS = 120L;
 
     record BuildOptions(
         Path projectDir,
@@ -101,22 +106,20 @@ final class PolyglotNodejs22ReleaseBuilder {
 
     PreparedPolyglotRelease build(BuildOptions options) throws IOException, InterruptedException {
         Objects.requireNonNull(options, "options");
-        Path projectDir = Objects.requireNonNull(options.projectDir(), "projectDir").toAbsolutePath().normalize();
+        Path projectDir = Objects.requireNonNull(options.projectDir(), "projectDir").toAbsolutePath().normalize().toRealPath();
         if (!Files.isDirectory(projectDir)) {
             throw new IllegalArgumentException("Polyglot TypeScript project directory does not exist: " + projectDir);
         }
         Path pipelineYaml = options.pipelineYaml() != null
-            ? options.pipelineYaml().toAbsolutePath().normalize()
-            : projectDir.resolve("pipeline.yaml");
-        if (!Files.isRegularFile(pipelineYaml)) {
-            throw new IllegalArgumentException("Missing pipeline.yaml in project directory: " + pipelineYaml);
-        }
+            ? requireConfinedFile(projectDir, options.pipelineYaml(), "pipeline.yaml")
+            : requireConfinedFile(projectDir, projectDir.resolve("pipeline.yaml"), "pipeline.yaml");
         Path entrySource = resolveRequiredEntry(projectDir, options.entrySource(),
             List.of("index.ts", "handler.ts", "src/index.ts", "src/handler.ts"), "pure function entrypoint");
         Path readQueriesSpec = options.readQueriesSpec() != null
-            ? options.readQueriesSpec().toAbsolutePath().normalize()
-            : (Files.isRegularFile(projectDir.resolve(TypeScriptReadQueryEmitter.DEFAULT_SOURCE_FILE))
-                ? projectDir.resolve(TypeScriptReadQueryEmitter.DEFAULT_SOURCE_FILE)
+            ? requireConfinedFile(projectDir, options.readQueriesSpec(), "read-queries specification")
+            : (Files.exists(projectDir.resolve(TypeScriptReadQueryEmitter.DEFAULT_SOURCE_FILE))
+                ? requireConfinedFile(projectDir,
+                    projectDir.resolve(TypeScriptReadQueryEmitter.DEFAULT_SOURCE_FILE), "read-queries specification")
                 : null);
 
         List<String> esbuildCommand = resolveEsbuildCommand(projectDir, options.esbuildBin());
@@ -137,24 +140,21 @@ final class PolyglotNodejs22ReleaseBuilder {
             // 1. Always bundle pure business-function entrypoint -> index.mjs
             Path indexMjs = workDir.resolve("index.mjs");
             bundleEntrypoint(esbuildCommand, projectDir, entrySource, indexMjs);
-            zipEntries.put("index.mjs", Files.readAllBytes(indexMjs));
+            zipEntries.put("index.mjs", readBoundedFile(indexMjs, MAX_COMPRESSED_ZIP_BYTES, "index.mjs"));
 
             // 2. Optional Tier-2 connector entrypoint -> connector.mjs
             boolean hasConnector = options.connectorEntrySource() != null;
             if (hasConnector) {
-                Path connSource = options.connectorEntrySource().toAbsolutePath().normalize();
-                if (!Files.isRegularFile(connSource)) {
-                    throw new IllegalArgumentException("Connector entrypoint does not exist: " + connSource);
-                }
+                Path connSource = requireConfinedFile(projectDir, options.connectorEntrySource(), "connector entrypoint");
                 Path connMjs = workDir.resolve("connector.mjs");
                 bundleEntrypoint(esbuildCommand, projectDir, connSource, connMjs);
-                zipEntries.put("connector.mjs", Files.readAllBytes(connMjs));
+                zipEntries.put("connector.mjs", readBoundedFile(connMjs, MAX_COMPRESSED_ZIP_BYTES, "connector.mjs"));
             }
 
             // 3. Optional ADR 0013 read-query entrypoint -> read.mjs (requires read-queries.json)
             boolean hasReadQueries = Files.isRegularFile(genDir.resolve(PolyglotCompiler.READ_QUERIES_RELATIVE_PATH));
             Path readSource = options.readQueryEntrySource() != null
-                ? options.readQueryEntrySource().toAbsolutePath().normalize()
+                ? requireConfinedFile(projectDir, options.readQueryEntrySource(), "read-query entrypoint")
                 : null;
             if (readSource != null && !hasReadQueries) {
                 throw new IllegalArgumentException(
@@ -166,12 +166,9 @@ final class PolyglotNodejs22ReleaseBuilder {
                         "Project declares read queries (" + TypeScriptReadQueryEmitter.DEFAULT_SOURCE_FILE
                             + ") but no --ts-read-entry handler was supplied");
                 }
-                if (!Files.isRegularFile(readSource)) {
-                    throw new IllegalArgumentException("Read-query entrypoint does not exist: " + readSource);
-                }
                 Path readMjs = workDir.resolve("read.mjs");
                 bundleEntrypoint(esbuildCommand, projectDir, readSource, readMjs);
-                zipEntries.put("read.mjs", Files.readAllBytes(readMjs));
+                zipEntries.put("read.mjs", readBoundedFile(readMjs, MAX_COMPRESSED_ZIP_BYTES, "read.mjs"));
             }
 
             // 4. Include exact compiler-emitted META-INF/pipeline/** descriptors.
@@ -185,13 +182,33 @@ final class PolyglotNodejs22ReleaseBuilder {
             }
 
             // 5. Write deterministic ZIP (sorted entries + fixed timestamp + default compression).
+            long totalUncompressed = 0L;
+            for (var entry : zipEntries.entrySet()) {
+                totalUncompressed += entry.getValue().length;
+                if (totalUncompressed > MAX_UNCOMPRESSED_ZIP_BYTES) {
+                    throw new IllegalArgumentException(
+                        "Uncompressed polyglot bundle exceeds AWS Lambda 250 MiB limit");
+                }
+            }
             Path bundleZip = options.outputZip() != null
                 ? options.outputZip().toAbsolutePath().normalize()
                 : projectDir.resolve("dist/worker.zip");
+            if (Files.isSymbolicLink(bundleZip)) {
+                throw new IllegalArgumentException("Output bundle ZIP path must not be a symbolic link: " + bundleZip);
+            }
             if (bundleZip.getParent() != null) {
                 Files.createDirectories(bundleZip.getParent());
             }
+            if (Files.isSymbolicLink(bundleZip)) {
+                throw new IllegalArgumentException("Output bundle ZIP path must not be a symbolic link: " + bundleZip);
+            }
             writeDeterministicZip(bundleZip, zipEntries);
+            long compressedSize = Files.size(bundleZip);
+            if (compressedSize > MAX_COMPRESSED_ZIP_BYTES) {
+                Files.deleteIfExists(bundleZip);
+                throw new IllegalArgumentException(
+                    "Compressed polyglot Lambda ZIP (" + compressedSize + " bytes) exceeds 50 MiB limit");
+            }
 
             try (ZipFile zip = new ZipFile(bundleZip.toFile())) {
                 RemoteWorkerReleaseBuilder.validateZipSafety(zip, bundleZip.toString());
@@ -338,11 +355,31 @@ final class PolyglotNodejs22ReleaseBuilder {
         pb.directory(projectDir.toFile());
         pb.redirectErrorStream(true);
         Process process = pb.start();
-        String output;
-        try (var in = process.getInputStream()) {
-            output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+        Thread reader = Thread.ofPlatform().daemon(true).start(() -> {
+            try (var in = process.getInputStream()) {
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    int remaining = MAX_ESBUILD_LOG_BYTES - logBuffer.size();
+                    if (remaining > 0) {
+                        logBuffer.write(chunk, 0, Math.min(n, remaining));
+                    }
+                }
+            } catch (IOException ignored) {
+                // Process terminated while reading.
+            }
+        });
+        boolean finished = process.waitFor(ESBUILD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            reader.join(1000L);
+            throw new IllegalStateException(
+                "esbuild bundling timed out after " + ESBUILD_TIMEOUT_SECONDS + "s for " + sourceFile);
         }
-        int exit = process.waitFor();
+        reader.join(5000L);
+        String output = logBuffer.toString(StandardCharsets.UTF_8);
+        int exit = process.exitValue();
         if (exit != 0) {
             throw new IllegalStateException(
                 "esbuild bundling failed (exit " + exit + ") for " + sourceFile + ":\n" + output);
@@ -350,7 +387,6 @@ final class PolyglotNodejs22ReleaseBuilder {
     }
 
     static void writeDeterministicZip(Path destination, Map<String, byte[]> sortedEntries) throws IOException {
-        FileTime fixedTime = FileTime.fromMillis(DETERMINISTIC_ZIP_TIMESTAMP_MS);
         try (var out = new ZipOutputStream(Files.newOutputStream(destination))) {
             out.setLevel(Deflater.DEFAULT_COMPRESSION);
             Map<String, byte[]> ordered = sortedEntries instanceof TreeMap<String, byte[]>
@@ -358,7 +394,7 @@ final class PolyglotNodejs22ReleaseBuilder {
                 : new TreeMap<>(sortedEntries);
             for (var entry : ordered.entrySet()) {
                 ZipEntry zipEntry = new ZipEntry(entry.getKey());
-                zipEntry.setLastModifiedTime(fixedTime);
+                zipEntry.setTimeLocal(DETERMINISTIC_ZIP_LOCAL_TIME);
                 out.putNextEntry(zipEntry);
                 out.write(entry.getValue());
                 out.closeEntry();
@@ -371,22 +407,45 @@ final class PolyglotNodejs22ReleaseBuilder {
         Path explicit,
         List<String> defaults,
         String label
-    ) {
+    ) throws IOException {
         if (explicit != null) {
-            Path resolved = explicit.toAbsolutePath().normalize();
-            if (!Files.isRegularFile(resolved)) {
-                throw new IllegalArgumentException("Specified " + label + " does not exist: " + resolved);
-            }
-            return resolved;
+            return requireConfinedFile(projectDir, explicit, label);
         }
         for (String candidate : defaults) {
             Path path = projectDir.resolve(candidate);
-            if (Files.isRegularFile(path)) {
-                return path;
+            if (Files.exists(path)) {
+                return requireConfinedFile(projectDir, path, label);
             }
         }
         throw new IllegalArgumentException(
             "Could not locate " + label + " in " + projectDir + " (checked " + defaults + ")");
+    }
+
+    private static Path requireConfinedFile(Path projectDir, Path candidate, String label) throws IOException {
+        Path normalized = candidate.isAbsolute()
+            ? candidate.toAbsolutePath().normalize()
+            : projectDir.resolve(candidate).toAbsolutePath().normalize();
+        if (!Files.exists(normalized)) {
+            throw new IllegalArgumentException("Specified " + label + " does not exist: " + normalized);
+        }
+        Path real = normalized.toRealPath();
+        if (!real.startsWith(projectDir)) {
+            throw new IllegalArgumentException(
+                "Specified " + label + " escapes project directory " + projectDir + ": " + real);
+        }
+        if (!Files.isRegularFile(real)) {
+            throw new IllegalArgumentException("Specified " + label + " is not a regular file: " + real);
+        }
+        return real;
+    }
+
+    private static byte[] readBoundedFile(Path file, long maxBytes, String label) throws IOException {
+        long size = Files.size(file);
+        if (size > maxBytes) {
+            throw new IllegalArgumentException(
+                "Bundled output " + label + " (" + size + " bytes) exceeds limit of " + maxBytes + " bytes");
+        }
+        return Files.readAllBytes(file);
     }
 
     private static boolean commandOnPath(String executable) {

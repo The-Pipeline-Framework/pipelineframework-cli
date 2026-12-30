@@ -850,7 +850,16 @@
           "name": "environment"
         },
         {
+          "name": "esbuildBin"
+        },
+        {
           "name": "output"
+        },
+        {
+          "name": "polyglotTsDir"
+        },
+        {
+          "name": "readQueriesSpec"
         },
         {
           "name": "release"
@@ -860,6 +869,15 @@
         },
         {
           "name": "spec"
+        },
+        {
+          "name": "tsConnectorEntry"
+        },
+        {
+          "name": "tsEntry"
+        },
+        {
+          "name": "tsReadEntry"
         },
         {
           "name": "worker"

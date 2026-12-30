@@ -135,5 +135,27 @@ class PolyglotNodejs22ReleaseBuilderTest {
             new PolyglotNodejs22ReleaseBuilder.BuildOptions(
                 project, null, project.resolve("index.ts"), null, null, null,
                 LOCAL_ESBUILD, "1.0.0", "echo-orders", "echo-orders", temp.resolve("w.zip"))));
+
+        // Reject symlink escape outside projectDir
+        Path outside = temp.resolve("outside.ts");
+        Files.writeString(outside, "export async function handler() { return { statusCode: 200 }; }\n");
+        Path escaped = project.resolve("escape.ts");
+        Files.createSymbolicLink(escaped, outside);
+        assertThrows(IllegalArgumentException.class, () -> builder.build(
+            new PolyglotNodejs22ReleaseBuilder.BuildOptions(
+                project, null, escaped, null, null, null,
+                LOCAL_ESBUILD, "1.0.0", "echo-orders", "echo-orders", temp.resolve("w2.zip"))));
+    }
+
+    @Test
+    void validateWriteReleasePathDoesNotThrowNpeWhenWorkerIsNull(@TempDir Path temp) throws Exception {
+        DeployCommand cmd = new DeployCommand();
+        Path target = temp.resolve("out-release.json");
+        var polyField = DeployCommand.class.getDeclaredField("polyglotTsDir");
+        polyField.setAccessible(true);
+        polyField.set(cmd, temp.resolve("app"));
+        var method = DeployCommand.class.getDeclaredMethod("validateWriteReleasePath", Path.class);
+        method.setAccessible(true);
+        assertDoesNotThrow(() -> method.invoke(cmd, target));
     }
 }

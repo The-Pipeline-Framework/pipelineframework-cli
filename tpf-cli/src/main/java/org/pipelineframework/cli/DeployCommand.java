@@ -254,6 +254,7 @@ final class DeployCommand implements Callable<Integer> {
                 if (targetPath.getParent() != null) {
                     Files.createDirectories(targetPath.getParent());
                 }
+                validateWriteReleasePath(targetPath);
                 Files.write(targetPath, remoteReleaseBytes, LinkOption.NOFOLLOW_LINKS,
                     StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
@@ -271,9 +272,29 @@ final class DeployCommand implements Callable<Integer> {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --release template in place");
         }
-        if (isSameFileOrPath(targetPath, worker)) {
+        if (worker != null && isSameFileOrPath(targetPath, worker)) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --worker archive");
+        }
+        if (polyglotTsDir != null && isSameFileOrPath(targetPath, polyglotTsDir)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --polyglot-ts directory");
+        }
+        if (tsEntry != null && isSameFileOrPath(targetPath, tsEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --ts-entry file");
+        }
+        if (tsConnectorEntry != null && isSameFileOrPath(targetPath, tsConnectorEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --ts-connector-entry file");
+        }
+        if (tsReadEntry != null && isSameFileOrPath(targetPath, tsReadEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --ts-read-entry file");
+        }
+        if (readQueriesSpec != null && isSameFileOrPath(targetPath, readQueriesSpec)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --read-queries file");
         }
         if (config != null && isSameFileOrPath(targetPath, config)) {
             throw new IllegalArgumentException(
