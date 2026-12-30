@@ -856,7 +856,22 @@
           "name": "output"
         },
         {
+          "name": "polyglotPyDir"
+        },
+        {
           "name": "polyglotTsDir"
+        },
+        {
+          "name": "pyConnectorEntry"
+        },
+        {
+          "name": "pyEntry"
+        },
+        {
+          "name": "pyReadEntry"
+        },
+        {
+          "name": "pyVendorDir"
         },
         {
           "name": "readQueriesSpec"

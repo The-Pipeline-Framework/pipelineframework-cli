@@ -62,7 +62,19 @@ final class DeployCommand implements Callable<Integer> {
     private Path tsConnectorEntry;
     @Option(names = "--ts-read-entry", description = "Optional read-query entrypoint file when deploying with --polyglot-ts")
     private Path tsReadEntry;
-    @Option(names = "--read-queries", description = "Optional read-queries.source.json file when deploying with --polyglot-ts")
+    @Option(
+        names = "--polyglot-py",
+        description = "Package a Python 3.13 polyglot project into a deterministic python3.13 ARM64 Lambda ZIP and deploy it")
+    private Path polyglotPyDir;
+    @Option(names = "--py-entry", description = "Override pure function entrypoint file when deploying with --polyglot-py")
+    private Path pyEntry;
+    @Option(names = "--py-connector-entry", description = "Optional Tier-2 connector entrypoint file when deploying with --polyglot-py")
+    private Path pyConnectorEntry;
+    @Option(names = "--py-read-entry", description = "Optional read-query entrypoint file when deploying with --polyglot-py")
+    private Path pyReadEntry;
+    @Option(names = "--py-vendor-dir", description = "Optional pure-Python vendor/site-packages directory when deploying with --polyglot-py")
+    private Path pyVendorDir;
+    @Option(names = "--read-queries", description = "Optional read-queries.source.json file when deploying with --polyglot-ts or --polyglot-py")
     private Path readQueriesSpec;
     @Option(names = "--esbuild", description = "Explicit path to esbuild binary when deploying with --polyglot-ts")
     private Path esbuildBin;
@@ -113,6 +125,9 @@ final class DeployCommand implements Callable<Integer> {
             }
             if (polyglotTsDir != null) {
                 return executeManagedPolyglotTsDeploy(engine, out);
+            }
+            if (polyglotPyDir != null) {
+                return executeManagedPolyglotPyDeploy(engine, out);
             }
 
             Path descriptor = new ReleasePathLocator().locate(release);
@@ -209,6 +224,31 @@ final class DeployCommand implements Callable<Integer> {
     }
 
     private Integer executeManagedPolyglotTsDeploy(DeploymentEngine engine, PrintWriter out) throws Exception {
+        return executeManagedPolyglotDeploy(engine, out, "--polyglot-ts", "tpf-ts-deploy-", stagedZip ->
+            new PolyglotNodejs22ReleaseBuilder().build(new PolyglotNodejs22ReleaseBuilder.BuildOptions(
+                polyglotTsDir, null, tsEntry, tsConnectorEntry, tsReadEntry, readQueriesSpec,
+                esbuildBin, releaseVersion, artifactId, entryId, stagedZip)));
+    }
+
+    private Integer executeManagedPolyglotPyDeploy(DeploymentEngine engine, PrintWriter out) throws Exception {
+        return executeManagedPolyglotDeploy(engine, out, "--polyglot-py", "tpf-py-deploy-", stagedZip ->
+            new PolyglotPython313ReleaseBuilder().build(new PolyglotPython313ReleaseBuilder.BuildOptions(
+                polyglotPyDir, null, pyEntry, pyConnectorEntry, pyReadEntry, readQueriesSpec,
+                pyVendorDir, releaseVersion, artifactId, entryId, stagedZip)));
+    }
+
+    @FunctionalInterface
+    private interface PolyglotReleaseSupplier {
+        PolyglotNodejs22ReleaseBuilder.PreparedPolyglotRelease prepare(Path stagedZip) throws Exception;
+    }
+
+    private Integer executeManagedPolyglotDeploy(
+        DeploymentEngine engine,
+        PrintWriter out,
+        String flagName,
+        String tempPrefix,
+        PolyglotReleaseSupplier builder
+    ) throws Exception {
         DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
         EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
         if (envConfig == null) {
@@ -216,24 +256,21 @@ final class DeployCommand implements Callable<Integer> {
         }
         if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
             throw new IllegalArgumentException(
-                "--polyglot-ts requires a remote-http managed environment; found target type " + envConfig.targetType());
+                flagName + " requires a remote-http managed environment; found target type " + envConfig.targetType());
         }
         RemoteHttpTargetConfiguration remoteConfig =
             CliSupport.JSON.convertValue(envConfig.targetConfiguration(), RemoteHttpTargetConfiguration.class);
         if (!remoteConfig.isManaged()) {
             throw new IllegalArgumentException(
-                "--polyglot-ts requires a remote-http environment with mode MANAGED; found mode " + remoteConfig.mode());
+                flagName + " requires a remote-http environment with mode MANAGED; found mode " + remoteConfig.mode());
         }
         Path targetPath = writeRelease == null ? null : writeRelease.toAbsolutePath().normalize();
         if (targetPath != null) {
             validateWriteReleasePath(targetPath);
         }
-        Path stagedZip = Files.createTempFile("tpf-ts-deploy-", ".zip");
+        Path stagedZip = Files.createTempFile(tempPrefix, ".zip");
         try {
-            PolyglotNodejs22ReleaseBuilder.PreparedPolyglotRelease prepared =
-                new PolyglotNodejs22ReleaseBuilder().build(new PolyglotNodejs22ReleaseBuilder.BuildOptions(
-                    polyglotTsDir, null, tsEntry, tsConnectorEntry, tsReadEntry, readQueriesSpec,
-                    esbuildBin, releaseVersion, artifactId, entryId, stagedZip));
+            PolyglotNodejs22ReleaseBuilder.PreparedPolyglotRelease prepared = builder.prepare(stagedZip);
             RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
             RemoteArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.bundleZip());
             if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
@@ -292,6 +329,26 @@ final class DeployCommand implements Callable<Integer> {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --ts-read-entry file");
         }
+        if (polyglotPyDir != null && isSameFileOrPath(targetPath, polyglotPyDir)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --polyglot-py directory");
+        }
+        if (pyEntry != null && isSameFileOrPath(targetPath, pyEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --py-entry file");
+        }
+        if (pyConnectorEntry != null && isSameFileOrPath(targetPath, pyConnectorEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --py-connector-entry file");
+        }
+        if (pyReadEntry != null && isSameFileOrPath(targetPath, pyReadEntry)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --py-read-entry file");
+        }
+        if (pyVendorDir != null && isSameFileOrPath(targetPath, pyVendorDir)) {
+            throw new IllegalArgumentException(
+                "--write-release must not overwrite --py-vendor-dir directory");
+        }
         if (readQueriesSpec != null && isSameFileOrPath(targetPath, readQueriesSpec)) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --read-queries file");
@@ -320,17 +377,21 @@ final class DeployCommand implements Callable<Integer> {
     }
 
     private void validateWorkerOptionCombinations() {
-        if (worker != null && polyglotTsDir != null) {
-            throw new IllegalArgumentException("--worker cannot be combined with --polyglot-ts");
+        int modeCount = (worker != null ? 1 : 0)
+            + (polyglotTsDir != null ? 1 : 0)
+            + (polyglotPyDir != null ? 1 : 0);
+        if (modeCount > 1) {
+            throw new IllegalArgumentException("--worker, --polyglot-ts, and --polyglot-py are mutually exclusive");
         }
+        boolean hasTsOpts = tsEntry != null || tsConnectorEntry != null || tsReadEntry != null || esbuildBin != null;
+        boolean hasPyOpts = pyEntry != null || pyConnectorEntry != null || pyReadEntry != null || pyVendorDir != null;
         if (worker != null) {
             if (artifacts != null && !artifacts.isEmpty()) {
                 throw new IllegalArgumentException("--worker cannot be combined with --artifact");
             }
-            if (tsEntry != null || tsConnectorEntry != null || tsReadEntry != null
-                || readQueriesSpec != null || esbuildBin != null) {
+            if (hasTsOpts || hasPyOpts || readQueriesSpec != null) {
                 throw new IllegalArgumentException(
-                    "--ts-entry, --ts-connector-entry, --ts-read-entry, --read-queries, and --esbuild require --polyglot-ts");
+                    "Polyglot build options cannot be combined with --worker");
             }
             return;
         }
@@ -338,20 +399,43 @@ final class DeployCommand implements Callable<Integer> {
             if (artifacts != null && !artifacts.isEmpty()) {
                 throw new IllegalArgumentException("--polyglot-ts cannot be combined with --artifact");
             }
+            if (hasPyOpts) {
+                throw new IllegalArgumentException(
+                    "--py-entry, --py-connector-entry, --py-read-entry, and --py-vendor-dir require --polyglot-py");
+            }
             if (entryClass != null || contract != null) {
                 throw new IllegalArgumentException("--entry-class and --contract are only supported with --worker");
             }
             return;
         }
-        if (tsEntry != null || tsConnectorEntry != null || tsReadEntry != null
-            || readQueriesSpec != null || esbuildBin != null) {
+        if (polyglotPyDir != null) {
+            if (artifacts != null && !artifacts.isEmpty()) {
+                throw new IllegalArgumentException("--polyglot-py cannot be combined with --artifact");
+            }
+            if (hasTsOpts) {
+                throw new IllegalArgumentException(
+                    "--ts-entry, --ts-connector-entry, --ts-read-entry, and --esbuild require --polyglot-ts");
+            }
+            if (entryClass != null || contract != null) {
+                throw new IllegalArgumentException("--entry-class and --contract are only supported with --worker");
+            }
+            return;
+        }
+        if (hasTsOpts) {
             throw new IllegalArgumentException(
-                "--ts-entry, --ts-connector-entry, --ts-read-entry, --read-queries, and --esbuild require --polyglot-ts");
+                "--ts-entry, --ts-connector-entry, --ts-read-entry, and --esbuild require --polyglot-ts");
+        }
+        if (hasPyOpts) {
+            throw new IllegalArgumentException(
+                "--py-entry, --py-connector-entry, --py-read-entry, and --py-vendor-dir require --polyglot-py");
+        }
+        if (readQueriesSpec != null) {
+            throw new IllegalArgumentException("--read-queries requires --polyglot-ts or --polyglot-py");
         }
         if (releaseVersion != null || artifactId != null || entryId != null
             || entryClass != null || contract != null || writeRelease != null) {
             throw new IllegalArgumentException(
-                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker or --polyglot-ts");
+                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker, --polyglot-ts, or --polyglot-py");
         }
     }
 
