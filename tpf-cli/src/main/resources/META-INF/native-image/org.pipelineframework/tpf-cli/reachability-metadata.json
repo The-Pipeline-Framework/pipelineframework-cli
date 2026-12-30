@@ -850,7 +850,16 @@
           "name": "environment"
         },
         {
+          "name": "esbuildBin"
+        },
+        {
           "name": "output"
+        },
+        {
+          "name": "polyglotTsDir"
+        },
+        {
+          "name": "readQueriesSpec"
         },
         {
           "name": "release"
@@ -860,6 +869,15 @@
         },
         {
           "name": "spec"
+        },
+        {
+          "name": "tsConnectorEntry"
+        },
+        {
+          "name": "tsEntry"
+        },
+        {
+          "name": "tsReadEntry"
         },
         {
           "name": "worker"
@@ -2095,6 +2113,28 @@
           ]
         },
         {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.lang.String",
+            "java.util.Map",
+            "java.util.Map",
+            "java.util.Map",
+            "java.util.Map",
+            "java.util.Map"
+          ]
+        },
+        {
+          "name": "connector",
+          "parameterTypes": []
+        },
+        {
           "name": "inlineExpression",
           "parameterTypes": []
         },
@@ -2855,12 +2895,26 @@
           "parameterTypes": []
         },
         {
+          "name": "workerProtocol",
+          "parameterTypes": []
+        },
+        {
           "name": "<init>",
           "parameterTypes": [
             "java.lang.String",
             "java.util.List",
             "java.util.List",
             "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Check"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.List",
+            "java.util.List",
+            "org.pipelineframework.orchestrator.release.PipelineReleaseDeployment$Check",
+            "java.lang.String"
           ]
         }
       ]
