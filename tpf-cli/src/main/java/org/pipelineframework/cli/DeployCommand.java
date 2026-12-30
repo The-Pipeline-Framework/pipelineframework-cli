@@ -52,6 +52,20 @@ final class DeployCommand implements Callable<Integer> {
         names = "--worker",
         description = "Validate, upload, and deploy a compiled worker ZIP to a managed remote-http environment")
     private Path worker;
+    @Option(
+        names = "--polyglot-ts",
+        description = "Bundle a TypeScript polyglot project via esbuild into a deterministic nodejs22.x ARM64 Lambda ZIP and deploy it")
+    private Path polyglotTsDir;
+    @Option(names = "--ts-entry", description = "Override pure function entrypoint file when deploying with --polyglot-ts")
+    private Path tsEntry;
+    @Option(names = "--ts-connector-entry", description = "Optional Tier-2 connector entrypoint file when deploying with --polyglot-ts")
+    private Path tsConnectorEntry;
+    @Option(names = "--ts-read-entry", description = "Optional read-query entrypoint file when deploying with --polyglot-ts")
+    private Path tsReadEntry;
+    @Option(names = "--read-queries", description = "Optional read-queries.source.json file when deploying with --polyglot-ts")
+    private Path readQueriesSpec;
+    @Option(names = "--esbuild", description = "Explicit path to esbuild binary when deploying with --polyglot-ts")
+    private Path esbuildBin;
     @Option(names = "--release-version", description = "Override releaseVersion when deploying with --worker")
     private String releaseVersion;
     @Option(names = "--artifact-id", description = "Override worker artifactId when deploying with --worker")
@@ -96,6 +110,9 @@ final class DeployCommand implements Callable<Integer> {
 
             if (worker != null) {
                 return executeManagedWorkerDeploy(engine, out);
+            }
+            if (polyglotTsDir != null) {
+                return executeManagedPolyglotTsDeploy(engine, out);
             }
 
             Path descriptor = new ReleasePathLocator().locate(release);
@@ -191,6 +208,64 @@ final class DeployCommand implements Callable<Integer> {
         }
     }
 
+    private Integer executeManagedPolyglotTsDeploy(DeploymentEngine engine, PrintWriter out) throws Exception {
+        DeploymentConfiguration loadedConfiguration = CliSupport.configuration(config);
+        EnvironmentConfiguration envConfig = loadedConfiguration.environments().get(environment);
+        if (envConfig == null) {
+            throw new IllegalArgumentException("Unknown environment " + environment);
+        }
+        if (!DeploymentEngine.REMOTE_HTTP_TARGET_TYPE.equals(envConfig.targetType())) {
+            throw new IllegalArgumentException(
+                "--polyglot-ts requires a remote-http managed environment; found target type " + envConfig.targetType());
+        }
+        RemoteHttpTargetConfiguration remoteConfig =
+            CliSupport.JSON.convertValue(envConfig.targetConfiguration(), RemoteHttpTargetConfiguration.class);
+        if (!remoteConfig.isManaged()) {
+            throw new IllegalArgumentException(
+                "--polyglot-ts requires a remote-http environment with mode MANAGED; found mode " + remoteConfig.mode());
+        }
+        Path targetPath = writeRelease == null ? null : writeRelease.toAbsolutePath().normalize();
+        if (targetPath != null) {
+            validateWriteReleasePath(targetPath);
+        }
+        Path stagedZip = Files.createTempFile("tpf-ts-deploy-", ".zip");
+        try {
+            PolyglotNodejs22ReleaseBuilder.PreparedPolyglotRelease prepared =
+                new PolyglotNodejs22ReleaseBuilder().build(new PolyglotNodejs22ReleaseBuilder.BuildOptions(
+                    polyglotTsDir, null, tsEntry, tsConnectorEntry, tsReadEntry, readQueriesSpec,
+                    esbuildBin, releaseVersion, artifactId, entryId, stagedZip));
+            RemoteArtifactUploader uploader = new RemoteArtifactUploader(remoteConfig, credentials);
+            RemoteArtifactUploader.UploadResult uploaded = uploader.upload(prepared.artifactId(), prepared.bundleZip());
+            if (!prepared.fileDigest().artifactDigest().equals(uploaded.artifactDigest())) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Uploaded polyglot bundle digest " + uploaded.artifactDigest()
+                        + " does not match local bundle digest " + prepared.fileDigest().artifactDigest());
+            }
+            if (uploaded.versionId().isBlank()) {
+                throw new DeploymentException(
+                    DeploymentException.FailureClass.TARGET,
+                    "Polyglot bundle upload returned no version ID; cannot pin the release artifact URI");
+            }
+            String pinnedArtifactUri = uploaded.pinnedArtifactUri();
+            byte[] remoteReleaseBytes = prepared.buildRemoteReleaseBytes(pinnedArtifactUri);
+            LoadedRelease releaseIdentity = DeploymentEngine.loadRemoteS3Release(remoteReleaseBytes, prepared.contract());
+            if (targetPath != null) {
+                if (targetPath.getParent() != null) {
+                    Files.createDirectories(targetPath.getParent());
+                }
+                Files.write(targetPath, remoteReleaseBytes, LinkOption.NOFOLLOW_LINKS,
+                    StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            }
+            DeploymentResult result = engine.deployRemoteRelease(
+                environment, remoteReleaseBytes, Path.of(".tpf"), loadedConfiguration, prepared.contract());
+            emitDeployOutput(out, result, releaseIdentity, pinnedArtifactUri);
+            return 0;
+        } finally {
+            Files.deleteIfExists(stagedZip);
+        }
+    }
+
     private void validateWriteReleasePath(Path targetPath) throws IOException {
         if (release != null && isSameFileOrPath(targetPath, release)) {
             throw new IllegalArgumentException(
@@ -224,16 +299,38 @@ final class DeployCommand implements Callable<Integer> {
     }
 
     private void validateWorkerOptionCombinations() {
+        if (worker != null && polyglotTsDir != null) {
+            throw new IllegalArgumentException("--worker cannot be combined with --polyglot-ts");
+        }
         if (worker != null) {
             if (artifacts != null && !artifacts.isEmpty()) {
                 throw new IllegalArgumentException("--worker cannot be combined with --artifact");
             }
+            if (tsEntry != null || tsConnectorEntry != null || tsReadEntry != null
+                || readQueriesSpec != null || esbuildBin != null) {
+                throw new IllegalArgumentException(
+                    "--ts-entry, --ts-connector-entry, --ts-read-entry, --read-queries, and --esbuild require --polyglot-ts");
+            }
             return;
+        }
+        if (polyglotTsDir != null) {
+            if (artifacts != null && !artifacts.isEmpty()) {
+                throw new IllegalArgumentException("--polyglot-ts cannot be combined with --artifact");
+            }
+            if (entryClass != null || contract != null) {
+                throw new IllegalArgumentException("--entry-class and --contract are only supported with --worker");
+            }
+            return;
+        }
+        if (tsEntry != null || tsConnectorEntry != null || tsReadEntry != null
+            || readQueriesSpec != null || esbuildBin != null) {
+            throw new IllegalArgumentException(
+                "--ts-entry, --ts-connector-entry, --ts-read-entry, --read-queries, and --esbuild require --polyglot-ts");
         }
         if (releaseVersion != null || artifactId != null || entryId != null
             || entryClass != null || contract != null || writeRelease != null) {
             throw new IllegalArgumentException(
-                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker");
+                "--release-version, --artifact-id, --entry-id, --entry-class, --contract, and --write-release require --worker or --polyglot-ts");
         }
     }
 
