@@ -313,43 +313,66 @@ final class DeployCommand implements Callable<Integer> {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --worker archive");
         }
-        if (polyglotTsDir != null && isSameFileOrPath(targetPath, polyglotTsDir)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --polyglot-ts directory");
+        if (polyglotTsDir != null) {
+            if (isSameFileOrPath(targetPath, polyglotTsDir)) {
+                throw new IllegalArgumentException(
+                    "--write-release must not overwrite --polyglot-ts directory");
+            }
+            for (String discovered : List.of(
+                "pipeline.yaml", "pipeline.tpl", "read-queries.source.json",
+                "index.ts", "handler.ts", "src/index.ts", "src/handler.ts")) {
+                Path candidate = polyglotTsDir.resolve(discovered);
+                if (Files.exists(candidate) && isSameFileOrPath(targetPath, candidate)) {
+                    throw new IllegalArgumentException(
+                        "--write-release must not overwrite discovered TypeScript project file " + discovered);
+                }
+            }
         }
-        if (tsEntry != null && isSameFileOrPath(targetPath, tsEntry)) {
+        if (tsEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotTsDir, tsEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --ts-entry file");
         }
-        if (tsConnectorEntry != null && isSameFileOrPath(targetPath, tsConnectorEntry)) {
+        if (tsConnectorEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotTsDir, tsConnectorEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --ts-connector-entry file");
         }
-        if (tsReadEntry != null && isSameFileOrPath(targetPath, tsReadEntry)) {
+        if (tsReadEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotTsDir, tsReadEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --ts-read-entry file");
         }
-        if (polyglotPyDir != null && isSameFileOrPath(targetPath, polyglotPyDir)) {
-            throw new IllegalArgumentException(
-                "--write-release must not overwrite --polyglot-py directory");
+        if (polyglotPyDir != null) {
+            if (isSameFileOrPath(targetPath, polyglotPyDir)) {
+                throw new IllegalArgumentException(
+                    "--write-release must not overwrite --polyglot-py directory");
+            }
+            for (String discovered : List.of(
+                "pipeline.tpl", "pipeline.yaml", "read-queries.source.json",
+                "index.py", "handler.py", "src/index.py", "src/handler.py")) {
+                Path candidate = polyglotPyDir.resolve(discovered);
+                if (Files.exists(candidate) && isSameFileOrPath(targetPath, candidate)) {
+                    throw new IllegalArgumentException(
+                        "--write-release must not overwrite discovered Python project file " + discovered);
+                }
+            }
         }
-        if (pyEntry != null && isSameFileOrPath(targetPath, pyEntry)) {
+        if (pyEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotPyDir, pyEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --py-entry file");
         }
-        if (pyConnectorEntry != null && isSameFileOrPath(targetPath, pyConnectorEntry)) {
+        if (pyConnectorEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotPyDir, pyConnectorEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --py-connector-entry file");
         }
-        if (pyReadEntry != null && isSameFileOrPath(targetPath, pyReadEntry)) {
+        if (pyReadEntry != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotPyDir, pyReadEntry))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --py-read-entry file");
         }
-        if (pyVendorDir != null && isSameFileOrPath(targetPath, pyVendorDir)) {
+        if (pyVendorDir != null && isSameFileOrPath(targetPath, resolveRelativeTo(polyglotPyDir, pyVendorDir))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --py-vendor-dir directory");
         }
-        if (readQueriesSpec != null && isSameFileOrPath(targetPath, readQueriesSpec)) {
+        if (readQueriesSpec != null && isSameFileOrPath(targetPath,
+            resolveRelativeTo(polyglotPyDir != null ? polyglotPyDir : polyglotTsDir, readQueriesSpec))) {
             throw new IllegalArgumentException(
                 "--write-release must not overwrite --read-queries file");
         }
@@ -364,6 +387,10 @@ final class DeployCommand implements Callable<Integer> {
         if (Files.isSymbolicLink(targetPath)) {
             throw new IllegalArgumentException("--write-release must not be a symbolic link");
         }
+    }
+
+    private static Path resolveRelativeTo(Path baseDir, Path candidate) {
+        return (candidate.isAbsolute() || baseDir == null) ? candidate : baseDir.resolve(candidate);
     }
 
     private static boolean isSameFileOrPath(Path left, Path right) throws IOException {

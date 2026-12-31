@@ -73,8 +73,22 @@ final class PolyglotPython313ReleaseBuilder {
         "META-INF");
 
     private static final Set<String> EXCLUDED_VENDOR_DIRS = Set.of(
+        ".git",
+        ".hg",
+        ".svn",
         "__pycache__",
+        ".venv",
+        "venv",
+        ".tox",
+        ".eggs",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "node_modules",
         "META-INF");
+
+    private static final java.util.regex.Pattern PYTHON_IDENTIFIER =
+        java.util.regex.Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
 
     record BuildOptions(
         Path projectDir,
@@ -119,6 +133,26 @@ final class PolyglotPython313ReleaseBuilder {
         Path vendorDir = options.vendorDir() != null
             ? requireConfinedDirectory(projectDir, options.vendorDir(), "Python vendor directory")
             : null;
+        if (vendorDir != null && (vendorDir.equals(projectDir) || projectDir.startsWith(vendorDir))) {
+            throw new IllegalArgumentException(
+                "--py-vendor-dir must be a dedicated subdirectory inside the project directory, not the project root: "
+                    + vendorDir);
+        }
+
+        String entryRel = relativeArchivePath(projectDir, entrySource, "pure function entrypoint");
+        String primaryHandler = derivePythonHandler(entryRel, "pure function entrypoint");
+        String connectorRel = connectorSource != null
+            ? relativeArchivePath(projectDir, connectorSource, "connector entrypoint")
+            : null;
+        String connectorHandler = connectorRel != null
+            ? derivePythonHandler(connectorRel, "connector entrypoint")
+            : null;
+        String readRel = readSource != null
+            ? relativeArchivePath(projectDir, readSource, "read-query entrypoint")
+            : null;
+        String readHandler = readRel != null
+            ? derivePythonHandler(readRel, "read-query entrypoint")
+            : null;
 
         Path bundleZip = options.outputZip() != null
             ? options.outputZip().toAbsolutePath().normalize()
@@ -154,11 +188,15 @@ final class PolyglotPython313ReleaseBuilder {
             // 1. Collect project .py modules preserving package layout (rejecting symlinks and skipped dirs).
             Set<Path> explicitEntryFiles = new LinkedHashSet<>();
             explicitEntryFiles.add(entrySource);
+            Set<String> reservedHandlerPaths = new LinkedHashSet<>();
+            reservedHandlerPaths.add(entryRel);
             if (connectorSource != null) {
                 explicitEntryFiles.add(connectorSource);
+                reservedHandlerPaths.add(connectorRel);
             }
             if (readSource != null) {
                 explicitEntryFiles.add(readSource);
+                reservedHandlerPaths.add(readRel);
             }
             collectProjectPythonFiles(projectDir, vendorDir, bundleZip, explicitEntryFiles, zipEntries, totalUncompressed);
 
@@ -179,18 +217,20 @@ final class PolyglotPython313ReleaseBuilder {
                 }
             }
 
-            // 3. Stage optional pre-installed pure-Python vendor/site-packages directory at ZIP root.
-            if (vendorDir != null) {
-                collectVendorFiles(vendorDir, zipEntries, totalUncompressed);
-            }
-
-            // 4. Write required primary entrypoint and optional sibling entrypoints at canonical root paths.
-            putRequiredHandlerModule(zipEntries, "index.py", entrySource, totalUncompressed);
+            // 3. Write required primary entrypoint and optional sibling entrypoints at their exact relative paths
+            //    so nested layouts (e.g. src/index.py + src/helpers.py) keep handler and sibling imports aligned.
+            putRequiredHandlerModule(zipEntries, entryRel, entrySource, totalUncompressed);
             if (hasConnector) {
-                putRequiredHandlerModule(zipEntries, "connector.py", connectorSource, totalUncompressed);
+                putRequiredHandlerModule(zipEntries, connectorRel, connectorSource, totalUncompressed);
             }
             if (hasReadQueries) {
-                putRequiredHandlerModule(zipEntries, "read.py", readSource, totalUncompressed);
+                putRequiredHandlerModule(zipEntries, readRel, readSource, totalUncompressed);
+            }
+
+            // 4. Stage optional pre-installed pure-Python vendor/site-packages directory at ZIP root,
+            //    failing closed on any collision with project modules, handler modules, or reserved TPF paths.
+            if (vendorDir != null) {
+                collectVendorFiles(vendorDir, reservedHandlerPaths, zipEntries, totalUncompressed);
             }
 
             // 5. Include exact compiler-emitted META-INF/pipeline/** descriptors.
@@ -258,7 +298,7 @@ final class PolyglotPython313ReleaseBuilder {
                 artifactId,
                 PipelineReleaseDeployment.RUNTIME_PYTHON313,
                 ".",
-                PRIMARY_HANDLER,
+                primaryHandler,
                 PipelineReleaseDeployment.TRIGGER_AWS_DURABLE_POLYGLOT_HOST,
                 List.of(),
                 "."));
@@ -268,7 +308,7 @@ final class PolyglotPython313ReleaseBuilder {
                     artifactId,
                     PipelineReleaseDeployment.RUNTIME_PYTHON313,
                     ".",
-                    CONNECTOR_HANDLER,
+                    connectorHandler,
                     PipelineReleaseDeployment.TRIGGER_AWS_DURABLE_POLYGLOT_CONNECTOR_HOST,
                     List.of(),
                     "."));
@@ -279,7 +319,7 @@ final class PolyglotPython313ReleaseBuilder {
                     artifactId,
                     PipelineReleaseDeployment.RUNTIME_PYTHON313,
                     ".",
-                    READ_QUERY_HANDLER,
+                    readHandler,
                     PipelineReleaseDeployment.TRIGGER_AWS_DURABLE_POLYGLOT_READ_QUERY_HOST,
                     List.of(),
                     "."));
@@ -354,17 +394,17 @@ final class PolyglotPython313ReleaseBuilder {
                     if (file.equals(outputZip)) {
                         return FileVisitResult.CONTINUE;
                     }
+                    String fileName = file.getFileName().toString();
                     if (attrs.isSymbolicLink() || Files.isSymbolicLink(file)) {
-                        if (file.getFileName().toString().endsWith(".py")) {
-                            throw new IllegalArgumentException(
-                                "Symbolic link is not permitted in Python project: " + file);
+                        if (EXCLUDED_PROJECT_DIRS.contains(fileName) || fileName.startsWith(".")) {
+                            return FileVisitResult.CONTINUE;
                         }
-                        return FileVisitResult.CONTINUE;
+                        throw new IllegalArgumentException(
+                            "Symbolic link is not permitted in Python project: " + file);
                     }
                     if (!attrs.isRegularFile()) {
                         return FileVisitResult.CONTINUE;
                     }
-                    String fileName = file.getFileName().toString();
                     if (!fileName.endsWith(".py")) {
                         return FileVisitResult.CONTINUE;
                     }
@@ -376,9 +416,6 @@ final class PolyglotPython313ReleaseBuilder {
                         return FileVisitResult.CONTINUE;
                     }
                     String rel = projectDir.relativize(real).toString().replace('\\', '/');
-                    if (rel.equals("index.py") || rel.equals("connector.py") || rel.equals("read.py")) {
-                        return FileVisitResult.CONTINUE;
-                    }
                     putEntry(zipEntries, rel, readBoundedFile(real, MAX_COMPRESSED_ZIP_BYTES, rel), totalUncompressed);
                     return FileVisitResult.CONTINUE;
                 }
@@ -387,6 +424,7 @@ final class PolyglotPython313ReleaseBuilder {
 
     private static void collectVendorFiles(
         Path vendorDir,
+        Set<String> reservedHandlerPaths,
         Map<String, byte[]> zipEntries,
         long[] totalUncompressed
     ) throws IOException {
@@ -402,7 +440,7 @@ final class PolyglotPython313ReleaseBuilder {
                             "Symbolic link directory is not permitted in --py-vendor-dir: " + dir);
                     }
                     String name = dir.getFileName().toString();
-                    if (EXCLUDED_VENDOR_DIRS.contains(name)) {
+                    if (EXCLUDED_VENDOR_DIRS.contains(name) || name.startsWith(".")) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;
@@ -418,7 +456,7 @@ final class PolyglotPython313ReleaseBuilder {
                         return FileVisitResult.CONTINUE;
                     }
                     String fileName = file.getFileName().toString();
-                    if (fileName.endsWith(".pyc") || fileName.endsWith(".pyo") || fileName.equals(".DS_Store")) {
+                    if (fileName.endsWith(".pyc") || fileName.endsWith(".pyo") || fileName.startsWith(".")) {
                         return FileVisitResult.CONTINUE;
                     }
                     Path real = file.toRealPath();
@@ -428,16 +466,59 @@ final class PolyglotPython313ReleaseBuilder {
                     String rel = vendorDir.relativize(real).toString().replace('\\', '/');
                     if (rel.startsWith("META-INF/pipeline/")
                         || rel.startsWith(GENERATED_PACKAGE_PREFIX)
-                        || rel.equals("index.py")
-                        || rel.equals("connector.py")
-                        || rel.equals("read.py")) {
+                        || reservedHandlerPaths.contains(rel)
+                        || zipEntries.containsKey(rel)
+                        || shadowsExistingPythonModule(rel, zipEntries, reservedHandlerPaths)) {
                         throw new IllegalArgumentException(
-                            "Vendor directory entry collides with reserved TPF path: " + rel);
+                            "Vendor directory entry collides with project or reserved TPF path: " + rel);
                     }
                     putEntry(zipEntries, rel, readBoundedFile(real, MAX_COMPRESSED_ZIP_BYTES, rel), totalUncompressed);
                     return FileVisitResult.CONTINUE;
                 }
             });
+    }
+
+    private static boolean shadowsExistingPythonModule(
+        String rel,
+        Map<String, byte[]> zipEntries,
+        Set<String> reservedHandlerPaths
+    ) {
+        if (rel.endsWith("/__init__.py")) {
+            String siblingModule = rel.substring(0, rel.length() - "/__init__.py".length()) + ".py";
+            return zipEntries.containsKey(siblingModule) || reservedHandlerPaths.contains(siblingModule);
+        }
+        if (rel.endsWith(".py")) {
+            String siblingPkg = rel.substring(0, rel.length() - ".py".length()) + "/__init__.py";
+            return zipEntries.containsKey(siblingPkg) || reservedHandlerPaths.contains(siblingPkg);
+        }
+        return false;
+    }
+
+    private static String relativeArchivePath(Path projectDir, Path realFile, String label) {
+        String rel = projectDir.relativize(realFile).toString().replace('\\', '/');
+        if (!rel.endsWith(".py") || rel.startsWith("/") || rel.contains("..")) {
+            throw new IllegalArgumentException("Python " + label + " must be a .py file inside projectDir: " + rel);
+        }
+        return rel;
+    }
+
+    private static String derivePythonHandler(String relativePyPath, String label) {
+        String modulePath;
+        if (relativePyPath.endsWith("/__init__.py")) {
+            modulePath = relativePyPath.substring(0, relativePyPath.length() - "/__init__.py".length());
+        } else if (relativePyPath.equals("__init__.py")) {
+            throw new IllegalArgumentException(
+                "Python " + label + " cannot be root __init__.py; provide a named module such as index.py");
+        } else {
+            modulePath = relativePyPath.substring(0, relativePyPath.length() - ".py".length());
+        }
+        for (String segment : modulePath.split("/", -1)) {
+            if (!PYTHON_IDENTIFIER.matcher(segment).matches()) {
+                throw new IllegalArgumentException(
+                    "Python " + label + " path segment '" + segment + "' must be a valid Python identifier: " + relativePyPath);
+            }
+        }
+        return modulePath + ".handler";
     }
 
     private static void putRequiredHandlerModule(

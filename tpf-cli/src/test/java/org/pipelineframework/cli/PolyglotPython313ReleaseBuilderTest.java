@@ -187,18 +187,118 @@ class PolyglotPython313ReleaseBuilderTest {
             new PolyglotPython313ReleaseBuilder.BuildOptions(
                 project, null, project.resolve("empty.py"), null, null, null, null,
                 "1.0.0", "echo-py", "echo-py", temp.resolve("w5.zip"))));
+        Files.delete(project.resolve("empty.py"));
+
+        // Reject symlinked package directory inside projectDir (must not silently skip!).
+        Path outsidePkg = temp.resolve("outside_pkg");
+        Files.createDirectories(outsidePkg);
+        Files.writeString(outsidePkg.resolve("util.py"), "X = 1\n");
+        Path symlinkPkg = project.resolve("shared");
+        Files.createSymbolicLink(symlinkPkg, outsidePkg);
+        assertThrows(IllegalArgumentException.class, () -> builder.build(
+            new PolyglotPython313ReleaseBuilder.BuildOptions(
+                project, null, project.resolve("index.py"), null, null, null, null,
+                "1.0.0", "echo-py", "echo-py", temp.resolve("w6.zip"))));
+        Files.delete(symlinkPkg);
+
+        // Reject --py-vendor-dir pointing to project root (prevents leaking .git/.env).
+        assertThrows(IllegalArgumentException.class, () -> builder.build(
+            new PolyglotPython313ReleaseBuilder.BuildOptions(
+                project, null, project.resolve("index.py"), null, null, null, project,
+                "1.0.0", "echo-py", "echo-py", temp.resolve("w7.zip"))));
+
+        // Reject vendor directory colliding with project module (no silent shadowing).
+        Files.createDirectories(project.resolve("app_mod"));
+        Files.writeString(project.resolve("app_mod/util.py"), "SRC = 'project'\n");
+        Files.createDirectories(vendorDir.resolve("app_mod"));
+        Files.writeString(vendorDir.resolve("app_mod/util.py"), "SRC = 'vendor'\n");
+        assertThrows(IllegalArgumentException.class, () -> builder.build(
+            new PolyglotPython313ReleaseBuilder.BuildOptions(
+                project, null, project.resolve("index.py"), null, null, null, vendorDir,
+                "1.0.0", "echo-py", "echo-py", temp.resolve("w8.zip"))));
+        Files.delete(vendorDir.resolve("app_mod/util.py"));
+        Files.delete(vendorDir.resolve("app_mod"));
+
+        // Vendor dotfiles (.env, .git/*) must be excluded from packaged ZIP.
+        Files.createDirectories(vendorDir.resolve(".git"));
+        Files.writeString(vendorDir.resolve(".git/config"), "[core]\n");
+        Files.writeString(vendorDir.resolve(".env"), "SECRET=leaked\n");
+        Files.writeString(vendorDir.resolve("safe_dep.py"), "OK = True\n");
+        Path cleanVendorZip = temp.resolve("w9.zip");
+        assertDoesNotThrow(() -> builder.build(
+            new PolyglotPython313ReleaseBuilder.BuildOptions(
+                project, null, project.resolve("index.py"), null, null, null, vendorDir,
+                "1.0.0", "echo-py", "echo-py", cleanVendorZip)));
+        try (ZipFile zip = new ZipFile(cleanVendorZip.toFile())) {
+            assertNotNull(zip.getEntry("safe_dep.py"));
+            assertNull(zip.getEntry(".env"), ".env must never be packaged from vendorDir");
+            assertNull(zip.getEntry(".git/config"), ".git must never be packaged from vendorDir");
+        }
+    }
+
+    @Test
+    void preservesNestedSrcEntryAndSiblingImportsAndHelperModulesNamedReadOrConnector(@TempDir Path temp) throws Exception {
+        Path project = temp.resolve("nested-py-app");
+        Files.createDirectories(project.resolve("src"));
+        Files.writeString(project.resolve("pipeline.yaml"), PIPELINE_YAML);
+        Files.writeString(project.resolve("src/helpers.py"), "def status_label(): return 'FROM_SIBLING'\n");
+        // Helper modules named read.py and connector.py at root MUST be preserved when not used as handler roles.
+        Files.writeString(project.resolve("read.py"), "def read_helper(): return 'READ_HELPER'\n");
+        Files.writeString(project.resolve("connector.py"), "def conn_helper(): return 'CONN_HELPER'\n");
+        Files.writeString(project.resolve("src/index.py"), """
+            import helpers
+            import read
+            import connector
+            from tpf_generated.lambda_fn import create_function_lambda_handler
+            from tpf_generated import types as t
+
+            class Handlers:
+                def echo_order(self, inp, ctx):
+                    return t.OrderOut(
+                        orderId=inp.orderId,
+                        status=f"{helpers.status_label()}:{read.read_helper()}:{connector.conn_helper()}",
+                    )
+
+            handler = create_function_lambda_handler(Handlers())
+            """);
+
+        PolyglotPython313ReleaseBuilder builder = new PolyglotPython313ReleaseBuilder();
+        Path zipPath = temp.resolve("nested.zip");
+        var res = builder.build(new PolyglotPython313ReleaseBuilder.BuildOptions(
+            project, null, null, null, null, null, null,
+            "1.0.0", "nested-py", "nested-py", zipPath));
+
+        assertEquals(1, res.validationDescriptor().deployment().entries().size());
+        assertEquals("src/index.handler", res.validationDescriptor().deployment().entries().getFirst().entryClass());
+        try (ZipFile zip = new ZipFile(zipPath.toFile())) {
+            assertNotNull(zip.getEntry("src/index.py"));
+            assertNotNull(zip.getEntry("src/helpers.py"));
+            assertNull(zip.getEntry("index.py"), "Nested src/index.py must not be relocated away from src/helpers.py");
+            assertNotNull(zip.getEntry("read.py"), "Helper read.py must be preserved when no read queries are declared");
+            assertNotNull(zip.getEntry("connector.py"), "Helper connector.py must be preserved when no connector entry is declared");
+        }
     }
 
     @Test
     void validateWriteReleasePathAndOptionCombinationsForPolyglotPy(@TempDir Path temp) throws Exception {
+        Path appDir = temp.resolve("app");
+        Files.createDirectories(appDir);
+        Path discoveredIndex = appDir.resolve("index.py");
+        Files.writeString(discoveredIndex, "def handler(e, c): return {}\n");
+
         DeployCommand cmd = new DeployCommand();
         Path target = temp.resolve("out-release.json");
         var polyField = DeployCommand.class.getDeclaredField("polyglotPyDir");
         polyField.setAccessible(true);
-        polyField.set(cmd, temp.resolve("app"));
+        polyField.set(cmd, appDir);
         var validateWrite = DeployCommand.class.getDeclaredMethod("validateWriteReleasePath", Path.class);
         validateWrite.setAccessible(true);
         assertDoesNotThrow(() -> validateWrite.invoke(cmd, target));
+
+        // --write-release targeting discovered index.py inside --polyglot-py MUST fail closed!
+        var overwriteDiscovered = assertThrows(java.lang.reflect.InvocationTargetException.class,
+            () -> validateWrite.invoke(cmd, discoveredIndex));
+        assertInstanceOf(IllegalArgumentException.class, overwriteDiscovered.getCause());
 
         // Combining --polyglot-py and --polyglot-ts must fail closed.
         var tsField = DeployCommand.class.getDeclaredField("polyglotTsDir");
