@@ -148,8 +148,11 @@ class NativeReachabilityMetadataTest {
         assertTrue(constructors.contains(signature),
             () -> "Native metadata must register canonical constructor of RemoteHttpTargetConfiguration: " + signature);
         for (String field : List.of(
-            "artifacts", "worker", "polyglotTsDir", "tsEntry", "tsConnectorEntry", "tsReadEntry", "readQueriesSpec",
-            "esbuildBin", "releaseVersion", "artifactId", "entryId", "entryClass", "contract", "writeRelease"
+            "artifacts", "worker",
+            "polyglotTsDir", "tsEntry", "tsConnectorEntry", "tsReadEntry",
+            "polyglotPyDir", "pyEntry", "pyConnectorEntry", "pyReadEntry", "pyVendorDir",
+            "readQueriesSpec", "esbuildBin",
+            "releaseVersion", "artifactId", "entryId", "entryClass", "contract", "writeRelease"
         )) {
             assertTrue(StreamSupport.stream(registration(metadata, "org.pipelineframework.cli.DeployCommand").path("fields").spliterator(), false)
                 .anyMatch(entry -> field.equals(entry.path("name").asString())),

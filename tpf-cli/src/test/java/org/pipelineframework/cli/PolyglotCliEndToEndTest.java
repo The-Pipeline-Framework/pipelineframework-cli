@@ -139,6 +139,8 @@ class PolyglotCliEndToEndTest {
         assertEquals(tsJson.path("contractVersion").asString(), pyJson.path("contractVersion").asString());
         assertTrue(Files.isRegularFile(pyOut.resolve("types.py")));
         assertTrue(Files.isRegularFile(pyOut.resolve("host.py")));
+        assertTrue(Files.isRegularFile(pyOut.resolve("lambda_runtime.py")));
+        assertTrue(Files.isRegularFile(pyOut.resolve("lambda_fn.py")));
 
         StringWriter phpStdout = new StringWriter();
         StringWriter phpStderr = new StringWriter();
@@ -1067,6 +1069,78 @@ class PolyglotCliEndToEndTest {
                 nodeProc.destroyForcibly();
             }
         }
+    }
+
+    @Test
+    void polyglotPyBuildsDeterministicVerifiedReleaseZipEndToEnd(@TempDir Path temp) throws Exception {
+        Path project = temp.resolve("py-e2e");
+        Files.createDirectories(project);
+        Files.writeString(project.resolve("pipeline.yaml"), """
+            version: 3
+            appName: PyOrderFlow
+            basePackage: com.example.pyorder
+            transport: LOCAL
+            platform: COMPUTE
+            types:
+              OrderReq:
+                fields:
+                  - name: orderSeq
+                    type: int64
+                  - name: total
+                    type: decimal
+              OrderResp:
+                fields:
+                  - name: orderSeq
+                    type: int64
+                  - name: settled
+                    type: decimal
+            steps:
+              - name: Process Order
+                cardinality: ONE_TO_ONE
+                input: OrderReq
+                output: OrderResp
+            """);
+        Files.writeString(project.resolve("index.py"), """
+            from tpf_generated.lambda_fn import create_function_lambda_handler
+            from tpf_generated import types as t
+
+            class Handlers:
+                def process_order(self, inp, ctx):
+                    return t.OrderResp(orderSeq=inp.orderSeq + 1, settled=inp.total)
+
+            handler = create_function_lambda_handler(Handlers())
+            """);
+
+        PolyglotPython313ReleaseBuilder builder = new PolyglotPython313ReleaseBuilder();
+        Path zipA = temp.resolve("a/worker.zip");
+        Path zipB = temp.resolve("b/worker.zip");
+        var builtA = builder.build(new PolyglotPython313ReleaseBuilder.BuildOptions(
+            project, null, null, null, null, null, null, "1.0.0", "py-order", "py-order", zipA));
+        var builtB = builder.build(new PolyglotPython313ReleaseBuilder.BuildOptions(
+            project, null, null, null, null, null, null, "1.0.0", "py-order", "py-order", zipB));
+
+        assertEquals(builtA.fileDigest().artifactDigest(), builtB.fileDigest().artifactDigest());
+        assertArrayEquals(Files.readAllBytes(zipA), Files.readAllBytes(zipB));
+
+        // Verify packaged archive passes independent PipelineReleasePackageVerifier.
+        Path extractedTruth = temp.resolve("truth");
+        Files.createDirectories(extractedTruth);
+        try (var zf = new java.util.zip.ZipFile(zipA.toFile())) {
+            var entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                var e = entries.nextElement();
+                if (!e.isDirectory() && e.getName().startsWith("META-INF/pipeline/")) {
+                    String rel = e.getName().substring("META-INF/pipeline/".length());
+                    Path dst = extractedTruth.resolve(rel);
+                    Files.createDirectories(dst.getParent());
+                    try (var in = zf.getInputStream(e)) {
+                        Files.write(dst, in.readAllBytes());
+                    }
+                }
+            }
+        }
+        assertDoesNotThrow(() -> new org.pipelineframework.orchestrator.release.PipelineReleasePackageVerifier()
+            .verify(builtA.validationDescriptor(), Map.of("py-order", zipA), extractedTruth));
     }
 
     private static void requireNodeWithTypeStripping() {
